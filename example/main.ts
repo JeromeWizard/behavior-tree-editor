@@ -4,7 +4,7 @@ import { NpcView } from '../src/three/index.ts'
 import '../src/editor/index.ts'
 import defaultTrees from './trees.json'
 
-const STORAGE_KEY = 'game-npc-ai-example'
+const STORAGE_KEY = 'behavior-tree-editor-example'
 
 interface Npc {
   name: string

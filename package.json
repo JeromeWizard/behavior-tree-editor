@@ -1,9 +1,10 @@
 {
-  "name": "game-npc-ai",
+  "name": "behavior-tree-editor",
   "version": "0.1.0",
-  "private": true,
   "description": "Behavior trees for video game NPCs, in the spirit of Unreal Engine: a dependency-free runtime, a Three.js adapter and a visual editor as a Web Component.",
+  "license": "MIT",
   "type": "module",
+  "types": "./dist/index.d.ts",
   "exports": {
     ".": {
       "types": "./dist/index.d.ts",
@@ -36,7 +37,8 @@
     "dev": "vite",
     "build": "tsup",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json"
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json",
+    "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "peerDependencies": {
     "three": ">=0.150.0"

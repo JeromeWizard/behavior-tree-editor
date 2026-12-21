@@ -1,4 +1,4 @@
-# game-npc-ai
+# behavior-tree-editor
 
 Behavior trees for video game NPCs, in the spirit of Unreal Engine: composites, tasks, decorators with observer aborts, services, a typed blackboard, sub-trees and live debugging.
 
@@ -11,20 +11,20 @@ The runtime simulates the NPC: it computes its position, yaw, clip and speech bu
 ## Install
 
 ```bash
-npm install game-npc-ai
-npm install three   # only for game-npc-ai/three
+npm install behavior-tree-editor
+npm install three   # only for behavior-tree-editor/three
 ```
 
 | Import | Contents |
 |---|---|
-| `game-npc-ai` | `NpcBrain`, `parseBehaviorFile`, `createRegistry`, `defineComposite`, `defineTask`, `defineCondition`, `defineService`, types |
-| `game-npc-ai/three` | `NpcView` |
-| `game-npc-ai/editor` | registers `<npc-tree-editor>`, exports `NpcTreeEditor` |
+| `behavior-tree-editor` | `NpcBrain`, `parseBehaviorFile`, `createRegistry`, `defineComposite`, `defineTask`, `defineCondition`, `defineService`, types |
+| `behavior-tree-editor/three` | `NpcView` |
+| `behavior-tree-editor/editor` | registers `<npc-tree-editor>`, exports `NpcTreeEditor` |
 
 ## Quick start
 
 ```ts
-import { NpcBrain, parseBehaviorFile } from 'game-npc-ai'
+import { NpcBrain, parseBehaviorFile } from 'behavior-tree-editor'
 import trees from './npc-behavior.json'
 
 const file = parseBehaviorFile(trees)
@@ -57,7 +57,7 @@ function frame(now: number) {
 ## Three.js adapter
 
 ```ts
-import { NpcView } from 'game-npc-ai/three'
+import { NpcView } from 'behavior-tree-editor/three'
 
 const gltf = await loader.loadAsync('guard.glb')
 const mixer = new AnimationMixer(gltf.scene)
@@ -155,7 +155,7 @@ Observer aborts (`abort`, on conditions), checked on every tick:
 Declare a node once: its fields drive the validator, the editor's Details panel and its palette. Composites, tasks, decorators and services all go through `createRegistry`.
 
 ```ts
-import { createRegistry, defineTask, defineCondition, defineService, NpcBrain, parseBehaviorFile } from 'game-npc-ai'
+import { createRegistry, defineTask, defineCondition, defineService, NpcBrain, parseBehaviorFile } from 'behavior-tree-editor'
 
 const registry = createRegistry({
   tasks: {
@@ -246,7 +246,7 @@ new NpcBrain({ ...options, route: (from, to) => navmesh.findPath(from, to) })
 
 ```html
 <script type="module">
-  import 'game-npc-ai/editor'
+  import 'behavior-tree-editor/editor'
 </script>
 <npc-tree-editor style="height: 600px"></npc-tree-editor>
 ```
@@ -272,7 +272,7 @@ setInterval(() => (editor.debug = brainOfOpenTree.debug()), 250)
 - The status bar shows the first validation error; the faulty card turns red. A file set through `editor.value` is shown even when it is invalid, so the user can fix it; its text is escaped.
 - `editor.debug = brain.debug()`: running nodes glow green, the last result of each node shows ✓ or ✗ for 2.5 s, blackboard values show live.
 
-**Saving** is yours: the editor emits `npc-change` with the whole file. Both events are typed in `HTMLElementEventMap` once you import `game-npc-ai/editor`. Write it to a file, `localStorage` or your server. The example saves to `localStorage` and offers a download.
+**Saving** is yours: the editor emits `npc-change` with the whole file. Both events are typed in `HTMLElementEventMap` once you import `behavior-tree-editor/editor`. Write it to a file, `localStorage` or your server. The example saves to `localStorage` and offers a download.
 
 Theme it with CSS variables on the element: `--npc-bg`, `--npc-panel`, `--npc-line`, `--npc-card`, `--npc-text`, `--npc-accent`, `--npc-active`, `--npc-bad`.
 
@@ -293,3 +293,7 @@ npm test           # runtime tests, one of them in a plain Node environment
 npm run typecheck  # whole project, and the runtime without DOM types
 npm run build      # dist/ with types
 ```
+
+## License
+
+MIT
