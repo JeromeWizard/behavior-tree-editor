@@ -124,8 +124,8 @@ let file = load()
 editor.value = file
 build(file)
 
-editor.addEventListener('change', (e) => {
-  const { value, valid } = (e as CustomEvent<{ value: BehaviorFile; valid: boolean }>).detail
+editor.addEventListener('npc-change', (e) => {
+  const { value, valid } = e.detail
   if (!valid) return
   try {
     file = parseBehaviorFile(value)

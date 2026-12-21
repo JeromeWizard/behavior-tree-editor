@@ -83,7 +83,14 @@ The speech bubble is yours to draw: read `state.say` (text or `null`).
       "name": "Guard",
       "points": ["post_a", "post_b"],
       "keys": [{ "key": "alerts", "type": "number", "value": 0 }],
-      "root": { "id": "root", "type": "selector", "children": [] }
+      "root": {
+        "id": "root",
+        "type": "selector",
+        "children": [
+          { "id": "go", "type": "patrol", "points": ["post_a", "post_b"] },
+          { "id": "rest", "type": "wait", "min": 1, "max": 3 }
+        ]
+      }
     }
   }
 }
@@ -92,8 +99,9 @@ The speech bubble is yours to draw: read `state.say` (text or `null`).
 - `points`: named places of the tree. Your game code gives their positions to `NpcBrain`. `home` (the NPC's starting point) and `target` (the perceived target) always exist.
 - `keys`: blackboard keys, typed `number`, `bool` or `text`, with a starting value.
 - Each node: `{ id, type, ...parameters, decorators?, services?, children?, weight?, pos? }`. `pos` is the card position in the editor; the runtime ignores it.
+- A parameter with a default value (see the node tables) can be left out: `{ "type": "has_target" }` is `{ "type": "has_target", "invert": false, "abort": "none" }`. Point, key, value and tree parameters have no default.
 
-`parseBehaviorFile(json, registry?)` checks every field and throws a `BehaviorFileError` with `path`, `problem`, `tree` and `node`. Validate any file that comes from outside your code before you run it: an authoritative server runs what it accepts.
+`parseBehaviorFile(json, registry?)` checks every field and throws a `BehaviorFileError` with `path`, `problem`, `tree` and `node`. Validate any file that comes from outside your code before you run it: an authoritative server runs what it accepts. The validator refuses `__proto__` as a key, never reads inherited properties, and refuses a tree that would hold more than 2,000 nodes once its Run Behavior nodes are inlined.
 
 Which NPC runs which tree stays in your game code, not in the file.
 
@@ -106,7 +114,7 @@ Which NPC runs which tree stays in your game code, not in the file.
 | `random` | | Runs one child picked by `weight` (1 to 100, on each child). |
 | `parallel` | `finish` (`immediate`, `delayed`) | Simple Parallel: exactly 2 children. The left one, a task, is the main task. While it runs, the right branch runs again and again in the background. `immediate` stops the background when the main task ends; `delayed` lets the background finish first. The result is the main task result. |
 
-In a Simple Parallel, each task controls only the move and the clip it started. If both branches move the NPC or play a clip, the last one to start wins: give the background branch tasks that do not move, such as Say or Set Value.
+In a Simple Parallel, each task controls only the move and the clip it started. If both branches move the NPC or play a clip, the last one to start wins, and a move task whose move was taken over fails. Give the background branch tasks that do not move, such as Say or Set Value.
 
 | Task | Parameters | Effect |
 |---|---|---|
@@ -135,7 +143,7 @@ Observer aborts (`abort`, on conditions), checked on every tick:
 
 - `none`: checked when the node starts only.
 - `self`: the node stops (failure) when the condition turns false.
-- `lower`: under a selector, the node takes over a lower-priority sibling when the condition turns true.
+- `lower`: under a selector, the node takes over a lower-priority sibling when the condition turns from false to true (a condition that stays true does not abort again).
 - `both`: `self` and `lower`.
 
 | Service | Parameters | Effect |
@@ -186,7 +194,7 @@ const brain = new NpcBrain({ file, tree: 'villager', home, points, registry })
 editor.registry = registry
 ```
 
-A composite gets `run(ctx, params)` on every tick while it runs, and returns a status. `ctx.tick(i)` runs child `i` for one tick and returns its status, `ctx.stop(i)` stops it, `ctx.childCount` counts the children, `ctx.memory` is reset each time the composite starts, `ctx.random()` is the brain's random. `minChildren`, `maxChildren` and `validateChildren(children)` restrict the children. When the composite ends, the brain stops all its children.
+A composite gets `run(ctx, params)` on every tick while it runs, and returns a status. `ctx.tick(i)` runs child `i` for one tick and returns its status, `ctx.stop(i)` stops it, `ctx.childCount` counts the children, `ctx.memory` is reset each time the composite starts, `ctx.random()` is the brain's random. `minChildren`, `maxChildren` and `validateChildren(children)` restrict the children. When the composite ends, the brain stops all its children. Before you leave a running child for another one, call `ctx.stop(i)` on it: otherwise it keeps its state and its move.
 
 ```ts
 const registry = createRegistry({
@@ -215,9 +223,10 @@ Field kinds: `number` (`min`, `max`, `integer`), `choice` (`options`), `bool`, `
 A task:
 
 - `start(npc, params)` returns `'success'`, `'failure'` or `'running'`.
-- `update(npc, params)` runs on the next ticks while it is running. Without it, the task runs while the NPC moves or until the time given to `npc.waitFor(ms)`.
+- `update(npc, params)` runs on the next ticks while it is running. Without it, the task runs while its own move goes on or until the time given to `npc.waitFor(ms)`; it fails if another task took its move over.
 - `stop(npc, params)` runs when the task ends or is aborted. The brain stops the move and plays the idle clip itself, if this task started them.
 - `npc.memory` is reset on each run; `npc.store` is kept across runs (Patrol keeps its next point there).
+- In a task, `npc.moving` and `npc.stopMoving()` only concern the move this task started.
 
 The `npc` object gives `now`, `hour`, `position`, `home`, `target`, `targets`, `moving`, `random()`, `resolve(point)`, `setTarget(id)`, `moveTo(to, speed, clip?)`, `stopMoving()`, `face(to)`, `play(clip, loop?)`, `say(text, seconds?)`, `get(key)`, `set(key, value)`.
 
@@ -246,7 +255,7 @@ new NpcBrain({ ...options, route: (from, to) => navmesh.findPath(from, to) })
 const editor = document.querySelector('npc-tree-editor')!
 editor.registry = registry          // optional, the built-in nodes by default
 editor.value = file                 // the behavior file to edit
-editor.addEventListener('change', (e) => {
+editor.addEventListener('npc-change', (e) => {
   const { value, valid, error } = e.detail
   if (valid) save(value)
 })
@@ -256,14 +265,14 @@ setInterval(() => (editor.debug = brainOfOpenTree.debug()), 250)
 
 - Cards drag freely; Shift drags a card with its children. Children run left to right, in the order of their x.
 - The bottom pin of a composite, dragged onto a node, makes it a child; dragged into the void, it opens the palette there. The top pin of a node, dragged onto a composite, moves the node under it.
-- Space, Tab or right-click open the palette with search. Delete removes. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) undo and redo.
+- Space or right-click open the palette with search. Delete removes. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) undo and redo.
 - Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a node with its branch: under the selected composite, or after the selected task, with new ids. The clipboard works across the trees of the file. Ctrl+D (or Duplicate in the Details panel) puts a copy right after the node.
 - ▾ on a composite folds its branch, ▸ unfolds it. Folding is not saved in the file.
 - The Details panel edits the selected node, its decorators and services. The left panel edits trees, points and blackboard keys.
-- The status bar shows the first validation error; the faulty card turns red.
+- The status bar shows the first validation error; the faulty card turns red. A file set through `editor.value` is shown even when it is invalid, so the user can fix it; its text is escaped.
 - `editor.debug = brain.debug()`: running nodes glow green, the last result of each node shows ✓ or ✗ for 2.5 s, blackboard values show live.
 
-**Saving** is yours: the editor emits `change` with the whole file. Write it to a file, `localStorage` or your server. The example saves to `localStorage` and offers a download.
+**Saving** is yours: the editor emits `npc-change` with the whole file. Both events are typed in `HTMLElementEventMap` once you import `game-npc-ai/editor`. Write it to a file, `localStorage` or your server. The example saves to `localStorage` and offers a download.
 
 Theme it with CSS variables on the element: `--npc-bg`, `--npc-panel`, `--npc-line`, `--npc-card`, `--npc-text`, `--npc-accent`, `--npc-active`, `--npc-bad`.
 
