@@ -55,5 +55,13 @@
     "typescript": "^6.0.3",
     "vite": "^8.4.5",
     "vitest": "^5.1.2"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/JeromeWizard/behavior-tree-editor.git"
+  },
+  "homepage": "https://github.com/JeromeWizard/behavior-tree-editor#readme",
+  "bugs": {
+    "url": "https://github.com/JeromeWizard/behavior-tree-editor/issues"
   }
 }
