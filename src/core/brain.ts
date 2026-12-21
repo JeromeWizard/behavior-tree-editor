@@ -4,11 +4,8 @@ import { inlineSubtrees } from './validate.ts'
 import { isComposite, type BbValue, type BehaviorFile, type BehaviorTree, type BtNode, type CompositeNode, type Decorator, type Status, type Target, type Vec3 } from './types.ts'
 
 export interface TickInput {
-  /** Milliseconds on any clock that only goes forward (performance.now(), Date.now(), a server clock). */
   now: number
-  /** Hour of the day (0-23), needed only by Time of Day. */
   hour?: number
-  /** Everything the NPC can perceive (players, other NPCs), positions in metres, y up. */
   targets?: readonly Target[]
 }
 
@@ -16,13 +13,10 @@ export interface NpcState {
   x: number
   y: number
   z: number
-  /** Yaw in radians, 0 facing +z, π/2 facing +x. */
   ry: number
   clip: string
   clipLoop: boolean
-  /** Goes up each time a clip starts, so the same one-shot clip twice in a row plays twice. */
   clipSeq: number
-  /** Where the current straight leg ends and how long it still takes. */
   move: { x: number; y: number; z: number; ms: number } | null
   say: string | null
 }
@@ -39,11 +33,9 @@ export interface BrainOptions {
   tree: string
   home: Vec3
   yaw?: number
-  /** Positions of the tree's points. */
   points?: Record<string, Vec3>
   registry?: Registry
   random?: () => number
-  /** Path from one spot to another (your navmesh or grid), last point = arrival. Straight line when left out. */
   route?: (from: Vec3, to: Vec3) => Vec3[]
   idleClip?: string
 }
@@ -107,7 +99,6 @@ export class NpcBrain {
     this.api = this.createApi()
   }
 
-  /** Runs one step of the tree. Returns true when the public state changed (worth sending to clients). */
   tick(input: TickInput): boolean {
     this.input = { now: input.now, hour: input.hour ?? Number.NaN, targets: input.targets ?? [] }
     this.advanceMove()
@@ -143,8 +134,6 @@ export class NpcBrain {
     if (typeof value !== (declared.type === 'bool' ? 'boolean' : declared.type === 'text' ? 'string' : 'number')) throw new Error(`"${key}" is a ${declared.type} key`)
     this.values.set(key, value)
   }
-
-  // tree walk
 
   private mem(node: BtNode): Memory {
     let m = this.memory.get(node.id)
@@ -222,9 +211,9 @@ export class NpcBrain {
   }
 
   private pickWeighted(children: readonly BtNode[]): number {
-    let roll = this.random() * children.reduce((sum, c) => sum + c.weight, 0)
+    let roll = this.random() * children.reduce((sum, c) => sum + (c.weight ?? 1), 0)
     for (let i = 0; i < children.length; i++) {
-      roll -= children[i]!.weight
+      roll -= children[i]!.weight ?? 1
       if (roll < 0) return i
     }
     return children.length - 1
@@ -281,8 +270,6 @@ export class NpcBrain {
     if (def.update) return def.update(m.api, node)
     return this.move || this.input.now < m.until ? 'running' : 'success'
   }
-
-  // the NPC body
 
   private createApi(): NpcApi {
     const brain = this

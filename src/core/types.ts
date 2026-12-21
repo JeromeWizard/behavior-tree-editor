@@ -26,7 +26,7 @@ export interface BtNode {
   id: string
   type: string
   decorators: Decorator[]
-  weight: number
+  weight?: number
   pos?: [number, number]
   services?: Service[]
   children?: BtNode[]

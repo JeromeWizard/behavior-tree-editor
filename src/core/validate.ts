@@ -151,7 +151,7 @@ function nodeFields(raw: unknown, path: string, walk: Walk, parent: string | nul
   })
   if (json.weight !== undefined && parent !== 'random') fail(`${path}.weight`, 'weight only exists under a random composite')
   const weight = json.weight === undefined ? 1 : (fieldAt({ kind: 'number', min: 1, max: 100, default: 1 }, json.weight, `${path}.weight`, walk, undefined) as number)
-  const node: BtNode = { ...json, id, type: type as string, decorators, weight }
+  const node: BtNode = { ...json, id, type: type as string, decorators, ...(parent === 'random' ? { weight } : {}) }
   if (composite) {
     node.services = arrayAt(json.services ?? [], `${path}.services`, LIMITS.services).map((s, i) => typedAt(registry.services, (t) => serviceFields(registry.services[t]!), s, `${path}.services[${i}]`, [], walk) as Service)
     node.children = arrayAt(json.children, `${path}.children`, LIMITS.children, 1).map((c, i) => nodeAt(c, `${path}.children[${i}]`, walk, type as string, depth + 1))
@@ -209,7 +209,6 @@ function checkSubtrees(trees: Record<string, BehaviorTree>): void {
   }
 }
 
-/** Checks every field of a behavior file against the registry and returns it with defaults filled in. Throws a BehaviorFileError. */
 export function parseBehaviorFile(raw: unknown, registry: Registry = builtins): BehaviorFile {
   const json = objectAt(raw, 'root', ['version', 'trees'])
   if (json.version !== 1) fail('version', 'expected 1')
@@ -233,7 +232,6 @@ function prefixIds(node: BtNode, prefix: string): BtNode {
   return isComposite(node) ? { ...node, id, children: node.children.map((c) => prefixIds(c, prefix)) } : { ...node, id }
 }
 
-/** Replaces each Run Behavior node with a sequence holding a copy of the called tree, its ids prefixed with `<run id>/`. */
 export function inlineSubtrees(file: BehaviorFile, key: string): BehaviorTree {
   const tree = file.trees[key] ?? fail('trees', `no tree "${key}"`)
   const expand = (node: BtNode): BtNode => {
