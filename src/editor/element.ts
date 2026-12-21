@@ -60,11 +60,22 @@ export class NpcTreeEditor extends HTMLElement {
     this.root.addEventListener('dblclick', (e) => this.onDoubleClick(e as MouseEvent))
     this.root.querySelector('.graph')!.addEventListener('wheel', (e) => this.onWheel(e as WheelEvent), { passive: false })
     this.addEventListener('keydown', (e) => this.onKey(e))
-    window.addEventListener('pointermove', (e) => this.onPointerMove(e))
-    window.addEventListener('pointerup', (e) => this.onPointerUp(e))
+  }
+
+  private readonly onMove = (e: PointerEvent) => this.onPointerMove(e)
+  private readonly onUp = (e: PointerEvent) => this.onPointerUp(e)
+  private readonly onCancel = () => this.cancelDrag()
+
+  disconnectedCallback(): void {
+    window.removeEventListener('pointermove', this.onMove)
+    window.removeEventListener('pointerup', this.onUp)
+    window.removeEventListener('pointercancel', this.onCancel)
   }
 
   connectedCallback(): void {
+    window.addEventListener('pointermove', this.onMove)
+    window.addEventListener('pointerup', this.onUp)
+    window.addEventListener('pointercancel', this.onCancel)
     this.validate()
     this.render()
     requestAnimationFrame(() => this.fit())
@@ -146,7 +157,7 @@ export class NpcTreeEditor extends HTMLElement {
     if (this.selected && (!this.current || !findNode(this.current.root, this.selected))) this.selected = null
     this.validate()
     this.render()
-    this.dispatchEvent(new CustomEvent<ChangeDetail>('change', { detail: { value: clone(this.file), valid: this.error === null, error: this.error } }))
+    this.dispatchEvent(new CustomEvent<ChangeDetail>('npc-change', { detail: { value: clone(this.file), valid: this.error === null, error: this.error } }))
   }
 
   private undo(): void {
@@ -248,7 +259,7 @@ export class NpcTreeEditor extends HTMLElement {
         const composite = hasChildren(node)
         const folded = this.collapsed.has(node.id)
         const bad = this.error && this.error.tree === this.treeKey && this.error.node === node.id
-        return `<div class="card ${composite ? 'composite' : 'task'} ${node.id === this.selected ? 'selected' : ''} ${bad ? 'bad' : ''}" data-node="${esc(node.id)}" style="left:${x}px;top:${y}px;width:${CARD_WIDTH}px">
+        return `<div class="card ${composite ? 'composite' : 'task'} ${node.id === this.selected ? 'selected' : ''} ${bad ? 'bad' : ''}" data-node="${esc(node.id)}" style="left:${Number(x)}px;top:${Number(y)}px;width:${CARD_WIDTH}px">
           ${node.id === tree.root.id ? '' : '<div class="pin top" data-pin="top"></div>'}
           ${(node.decorators ?? []).map((d) => `<div class="deco">${esc(this.decoratorLabel(d.type))}${esc(this.summary(d))}</div>`).join('')}
           <div class="head">${composite ? `<button class="fold" data-action="fold" data-node="${esc(node.id)}" title="${folded ? 'Unfold' : 'Fold'}">${folded ? '▸' : '▾'}</button>` : ''}<span class="order">${order.get(node.id)}</span><b>${esc(this.label(node.type))}</b>${parentType.get(node.id) === 'random' ? `<span class="weight">×${esc(node.weight ?? 1)}</span>` : ''}<span class="result"></span></div>
@@ -349,7 +360,7 @@ export class NpcTreeEditor extends HTMLElement {
     const node = tree && this.selected ? findNode(tree.root, this.selected) : null
     if (!tree || !node) {
       el.innerHTML = `<h3>Details</h3><p class="hint">Select a node.</p><h3>Shortcuts</h3><ul class="hint">
-        <li>Space, Tab or right-click: add a node</li><li>Drag a card; Shift drags its children too</li>
+        <li>Space or right-click: add a node</li><li>Drag a card; Shift drags its children too</li>
         <li>Drag the bottom pin of a composite onto a node to make it a child, or into the void to add one</li>
         <li>Drag the top pin of a node onto a composite to move it there</li><li>Delete: remove · Ctrl+Z / Ctrl+Shift+Z: undo / redo</li>
         <li>Ctrl+C / X / V: copy, cut, paste (under the selected composite, or after the selected task) · Ctrl+D: duplicate</li><li>▾ on a composite folds its branch</li>
@@ -399,7 +410,7 @@ export class NpcTreeEditor extends HTMLElement {
       case 'key': {
         const keys = this.scope.keys.filter((k) => !field.types || field.types.includes(k.type))
         if (keys.length === 0) return `<p class="hint bad">${label}: add a blackboard key to this tree first.</p>`
-        return `<label>${label}<select ${attrs}>${keys.map((k) => `<option value="${esc(k.key)}" ${k.key === value ? 'selected' : ''}>${esc(k.key)} (${k.type})</option>`).join('')}</select></label>`
+        return `<label>${label}<select ${attrs}>${keys.map((k) => `<option value="${esc(k.key)}" ${k.key === value ? 'selected' : ''}>${esc(k.key)} (${esc(k.type)})</option>`).join('')}</select></label>`
       }
       case 'value': {
         const keyField = Object.entries(fields).find(([, f]) => f.kind === 'key')?.[0]
@@ -474,13 +485,15 @@ export class NpcTreeEditor extends HTMLElement {
         node.pos = palette.at
         node.children?.forEach((child, i) => (child.pos = [palette.at![0] + i * 240, palette.at![1] + 170]))
       }
-      const refused = attach(root, node, place.parent, place.index)
+      const refused = attach(root, node, place.parent, place.index, this.maxChildren)
       if (refused) return refused
       if (palette.at) sortByX(root, layout(root, this.collapsed), this.collapsed)
     })
     this.closePalette()
     if (done) this.select(id)
   }
+
+  private readonly maxChildren = (type: string): number => Math.min(16, this.registryValue.composites[type]?.maxChildren ?? 16)
 
   private insertionPoint(root: BtNode, parent: string | null): { parent: string; index?: number } | string {
     if (parent) return { parent }
@@ -513,7 +526,7 @@ export class NpcTreeEditor extends HTMLElement {
       const place = above ? { parent: above.id, index: above.children!.findIndex((c) => c.id === after) + 1 } : this.insertionPoint(root, null)
       if (typeof place === 'string') return place
       if (findNode(root, place.parent)?.type !== 'random') delete node.weight
-      return attach(root, node, place.parent, place.index)
+      return attach(root, node, place.parent, place.index, this.maxChildren)
     })
     if (done) this.select(id)
   }
@@ -687,7 +700,7 @@ export class NpcTreeEditor extends HTMLElement {
           node.weight = Number(el.value)
         })
       case 'node-field':
-        return this.editNode((node) => this.setField(node, this.registryValue.tasks[node.type]?.fields ?? {}, name, el))
+        return this.editNode((node) => this.setField(node, (this.registryValue.composites[node.type] ?? this.registryValue.tasks[node.type])?.fields ?? {}, name, el))
       case 'dec-field':
         return this.editNode((node) => {
           const d = node.decorators[index]!
@@ -791,6 +804,13 @@ export class NpcTreeEditor extends HTMLElement {
     }
   }
 
+  private cancelDrag(): void {
+    const drag = this.drag
+    this.drag = null
+    if (drag?.kind === 'card' && drag.moved) this.file = JSON.parse(drag.snapshot) as BehaviorFile
+    if (drag) this.renderGraph()
+  }
+
   private onPointerUp(e: PointerEvent): void {
     const drag = this.drag
     this.drag = null
@@ -808,7 +828,7 @@ export class NpcTreeEditor extends HTMLElement {
     const other = over?.dataset.node
     if (other && other !== drag.id) {
       const [child, parent] = drag.from === 'bottom' ? [other, drag.id] : [drag.id, other]
-      this.commit((file) => move(file.trees[this.treeKey]!.root, child, parent))
+      this.commit((file) => move(file.trees[this.treeKey]!.root, child, parent, this.maxChildren))
     } else if (!other && drag.from === 'bottom') {
       this.openPalette(this.toLocal(e.clientX, e.clientY), drag.id, this.toWorld(e.clientX, e.clientY).map(Math.round) as [number, number])
     } else this.renderCables()
@@ -871,7 +891,7 @@ export class NpcTreeEditor extends HTMLElement {
       e.preventDefault()
       return this.deleteSelected()
     }
-    if (e.key === ' ' || e.key === 'Tab') {
+    if (e.key === ' ' && !(inner instanceof HTMLElement && inner.closest('button'))) {
       e.preventDefault()
       const graph = this.root.querySelector('.graph')!.getBoundingClientRect()
       const inside = this.pointer[0] >= graph.left && this.pointer[0] <= graph.right && this.pointer[1] >= graph.top && this.pointer[1] <= graph.bottom

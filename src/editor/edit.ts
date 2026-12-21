@@ -55,11 +55,14 @@ export function newTree(registry: Registry, name: string): BehaviorTree {
   return { name, points: [], keys: [], root: createNode(registry, 'selector', null, { points: [], keys: [] }) }
 }
 
-export function attach(root: BtNode, node: BtNode, parentId: string, index?: number): string | null {
+export type MaxChildren = (type: string) => number
+
+export function attach(root: BtNode, node: BtNode, parentId: string, index?: number, maxChildren: MaxChildren = () => 16): string | null {
   const parent = findNode(root, parentId)
   if (!hasChildren(parent)) return COMPOSITE_ONLY
   const children = childrenOf(parent)
-  if (children.length >= 16) return 'A composite has at most 16 children.'
+  const max = maxChildren(parent.type)
+  if (children.length >= max) return `This composite has at most ${max} children.`
   children.splice(index ?? children.length, 0, node)
   parent.children = children
   return null
@@ -75,14 +78,14 @@ export function detach(root: BtNode, id: string): string | null {
   return null
 }
 
-export function move(root: BtNode, id: string, parentId: string): string | null {
+export function move(root: BtNode, id: string, parentId: string, maxChildren?: MaxChildren): string | null {
   const node = findNode(root, id)
   if (!node) return null
   if (findNode(node, parentId)) return 'A node cannot go under itself.'
   if (parentOf(root, id)?.id === parentId) return null
   const target = findNode(root, parentId)
   if (!hasChildren(target)) return COMPOSITE_ONLY
-  return detach(root, id) ?? attach(root, node, parentId)
+  return detach(root, id) ?? attach(root, node, parentId, undefined, maxChildren)
 }
 
 export function sortByX(root: BtNode, positions: ReadonlyMap<string, [number, number]>, collapsed: ReadonlySet<string> = new Set()): void {

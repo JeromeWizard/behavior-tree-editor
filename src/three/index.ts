@@ -47,7 +47,8 @@ export class NpcView {
     action.setLoop(loop ? LoopRepeat : LoopOnce, Infinity)
     action.clampWhenFinished = !loop
     action.play()
-    if (this.current && this.current !== action) this.current.crossFadeTo(action, this.fade, false)
+    if (this.current === action) return
+    if (this.current) this.current.crossFadeTo(action, this.fade, false)
     else action.fadeIn(this.fade)
     this.current = action
   }
