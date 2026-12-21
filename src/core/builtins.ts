@@ -47,6 +47,20 @@ const COMPARE = {
 const keyTypeOf = (scope: { keys: readonly { key: string; type: string }[] }, key: string) => scope.keys.find((k) => k.key === key)?.type
 
 export const builtins: Registry = {
+  composites: {
+    selector: { label: 'Selector', category: 'Composites', description: 'Runs its children left to right until one succeeds.', fields: {} },
+    sequence: { label: 'Sequence', category: 'Composites', description: 'Runs its children left to right until one fails.', fields: {} },
+    random: { label: 'Random', category: 'Composites', description: 'Runs one child picked by weight.', fields: {} },
+    parallel: {
+      label: 'Simple Parallel',
+      category: 'Composites',
+      description: 'Runs a main task (left) and, while it runs, a background branch (right) again and again. Its result is the main task result.',
+      fields: { finish: { kind: 'choice', options: ['immediate', 'delayed'], default: 'immediate', label: 'Finish mode' } },
+      minChildren: 2,
+      maxChildren: 2,
+      validateChildren: (children) => (Array.isArray(children[0]?.children) ? 'the main child of a Simple Parallel must be a task' : null),
+    },
+  },
   tasks: {
     move_to: defineTask<{ point: string; stop: number; speed: number; clip: string }>({
       label: 'Move To',
@@ -226,12 +240,15 @@ export const builtins: Registry = {
   },
 }
 
+const GROUPS = ['composites', 'tasks', 'decorators', 'services'] as const
+
 export function createRegistry(extra: Partial<Registry> = {}): Registry {
-  const merged: Registry = { tasks: { ...builtins.tasks }, decorators: { ...builtins.decorators }, services: { ...builtins.services } }
-  for (const group of ['tasks', 'decorators', 'services'] as const) {
+  const merged: Registry = { composites: { ...builtins.composites }, tasks: { ...builtins.tasks }, decorators: { ...builtins.decorators }, services: { ...builtins.services } }
+  for (const group of GROUPS) {
     for (const [type, def] of Object.entries(extra[group] ?? {})) {
       if (!/^[a-z0-9_]+$/.test(type)) throw new Error(`node type "${type}" must match /^[a-z0-9_]+$/`)
-      if (type in merged.tasks || type in merged.decorators || type in merged.services || ['selector', 'sequence', 'random'].includes(type)) throw new Error(`node type "${type}" already exists`)
+      if (GROUPS.some((g) => type in merged[g])) throw new Error(`node type "${type}" already exists`)
+      if (group === 'composites' && !(def as { run?: unknown }).run) throw new Error(`composite "${type}" needs a run() function`)
       ;(merged[group] as Record<string, unknown>)[type] = def
     }
   }

@@ -3,7 +3,6 @@ export type Status = 'success' | 'failure' | 'running'
 export type Abort = 'none' | 'self' | 'lower' | 'both'
 export type KeyType = 'number' | 'bool' | 'text'
 export type BbValue = number | boolean | string
-export type CompositeType = 'selector' | 'sequence' | 'random'
 
 export interface BlackboardKey {
   key: string
@@ -34,7 +33,6 @@ export interface BtNode {
 }
 
 export interface CompositeNode extends BtNode {
-  type: CompositeType
   services: Service[]
   children: BtNode[]
 }
@@ -58,9 +56,8 @@ export interface Target {
   z: number
 }
 
-export const COMPOSITES: readonly CompositeType[] = ['selector', 'sequence', 'random']
 export const BUILT_IN_POINTS: readonly string[] = ['home', 'target']
 
 export function isComposite(node: BtNode): node is CompositeNode {
-  return (COMPOSITES as readonly string[]).includes(node.type)
+  return Array.isArray(node.children)
 }

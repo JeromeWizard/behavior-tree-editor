@@ -1,4 +1,4 @@
-import type { BbValue, BlackboardKey, KeyType, Status, Target, Vec3 } from './types.ts'
+import type { BbValue, BlackboardKey, BtNode, KeyType, Status, Target, Vec3 } from './types.ts'
 
 export type Field = (
   | { kind: 'number'; min: number; max: number; integer?: boolean; default: number }
@@ -46,6 +46,14 @@ export interface TaskApi extends NpcApi {
   waitFor(ms: number): void
 }
 
+export interface CompositeApi {
+  readonly childCount: number
+  readonly memory: Record<string, unknown>
+  random(): number
+  tick(index: number): Status
+  stop(index: number): void
+}
+
 type Params = Record<string, any>
 
 interface NodeDef<P> {
@@ -54,6 +62,13 @@ interface NodeDef<P> {
   description?: string
   fields: Fields
   validate?(params: P, scope: TreeScope): string | null
+}
+
+export interface CompositeDef<P extends Params = Params> extends NodeDef<P> {
+  minChildren?: number
+  maxChildren?: number
+  validateChildren?(children: readonly BtNode[]): string | null
+  run?(ctx: CompositeApi, params: P): Status
 }
 
 export interface TaskDef<P extends Params = Params> extends NodeDef<P> {
@@ -78,11 +93,13 @@ export interface ServiceDef<P extends Params = Params> extends NodeDef<P> {
 }
 
 export interface Registry {
+  composites: Record<string, CompositeDef>
   tasks: Record<string, TaskDef>
   decorators: Record<string, DecoratorDef>
   services: Record<string, ServiceDef>
 }
 
+export const defineComposite = <P extends Params>(def: CompositeDef<P> & { run(ctx: CompositeApi, params: P): Status }): CompositeDef => def as unknown as CompositeDef
 export const defineTask = <P extends Params>(def: TaskDef<P>): TaskDef => def as unknown as TaskDef
 export const defineCondition = <P extends Params>(def: Omit<ConditionDef<P>, 'kind'>): DecoratorDef => ({ ...def, kind: 'condition' }) as unknown as DecoratorDef
 export const defineService = <P extends Params>(def: ServiceDef<P>): ServiceDef => def as unknown as ServiceDef

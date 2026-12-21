@@ -1,5 +1,5 @@
 import { builtins } from './builtins.ts'
-import type { ConditionDef, NpcApi, Registry, TaskApi } from './registry.ts'
+import type { CompositeApi, ConditionDef, NpcApi, Registry, TaskApi } from './registry.ts'
 import { inlineSubtrees } from './validate.ts'
 import { isComposite, type BbValue, type BehaviorFile, type BehaviorTree, type BtNode, type CompositeNode, type Decorator, type Status, type Target, type Vec3 } from './types.ts'
 
@@ -51,6 +51,7 @@ interface Memory {
   serviceAt: number[]
   scratch: Record<string, unknown>
   api: TaskApi | null
+  compositeApi: CompositeApi | null
 }
 
 const ARRIVED = 0.05
@@ -74,6 +75,8 @@ export class NpcBrain {
   private clipLoop = true
   private clipSeq = 0
   private moveClip: string | null = null
+  private moveOwner: string | null = null
+  private clipOwner: string | null = null
   private move: { from: Vec3; to: Vec3; start: number; end: number } | null = null
   private legs: Array<{ to: Vec3; ms: number }> = []
   private sayText: string | null = null
@@ -138,7 +141,7 @@ export class NpcBrain {
   private mem(node: BtNode): Memory {
     let m = this.memory.get(node.id)
     if (!m) {
-      m = { running: false, started: false, cooldownUntil: 0, loops: 0, index: 0, chosen: -1, until: 0, serviceAt: [], scratch: {}, api: null }
+      m = { running: false, started: false, cooldownUntil: 0, loops: 0, index: 0, chosen: -1, until: 0, serviceAt: [], scratch: {}, api: null, compositeApi: null }
       this.memory.set(node.id, m)
     }
     return m
@@ -184,6 +187,12 @@ export class NpcBrain {
   }
 
   private runComposite(node: CompositeNode, m: Memory): Status {
+    if (node.type === 'parallel') return this.runParallel(node, m)
+    const custom = this.registry.composites[node.type]?.run
+    if (custom) {
+      m.compositeApi ??= this.compositeApi(node, m)
+      return custom(m.compositeApi, node)
+    }
     if (node.type === 'random') {
       if (m.chosen < 0) m.chosen = this.pickWeighted(node.children)
       return this.run(node.children[m.chosen]!)
@@ -196,6 +205,41 @@ export class NpcBrain {
       m.index++
     }
     return node.type === 'selector' ? 'failure' : 'success'
+  }
+
+  private runParallel(node: CompositeNode, m: Memory): Status {
+    const [main, background] = node.children as [BtNode, BtNode]
+    let result = m.scratch.main as Status | undefined
+    if (!result) {
+      const status = this.run(main)
+      if (status === 'running') {
+        this.run(background)
+        return 'running'
+      }
+      if (node.finish === 'immediate' || !this.mem(background).running) {
+        this.deactivate(background, true)
+        return status
+      }
+      m.scratch.main = result = status
+    }
+    return this.run(background) === 'running' ? 'running' : result
+  }
+
+  private compositeApi(node: CompositeNode, m: Memory): CompositeApi {
+    const child = (index: number): BtNode => {
+      const found = node.children[index]
+      if (!found) throw new Error(`${node.id} has no child ${index}`)
+      return found
+    }
+    return {
+      childCount: node.children.length,
+      get memory() {
+        return m.scratch
+      },
+      random: () => this.random(),
+      tick: (index) => this.run(child(index)),
+      stop: (index) => this.deactivate(child(index), true),
+    }
   }
 
   private checkLowerAborts(node: CompositeNode, m: Memory): void {
@@ -225,6 +269,7 @@ export class NpcBrain {
     else this.stopTask(node, m)
     m.index = 0
     m.chosen = -1
+    m.scratch = {}
   }
 
   private deactivate(node: BtNode, finished: boolean): void {
@@ -240,14 +285,16 @@ export class NpcBrain {
     m.index = 0
     m.chosen = -1
     m.loops = 0
+    m.scratch = {}
   }
 
   private stopTask(node: BtNode, m: Memory): void {
     if (isComposite(node) || !m.started) return
     m.started = false
-    this.stopMoving()
+    if (this.moveOwner === node.id) this.stopMoving()
     this.registry.tasks[node.type]!.stop?.(m.api!, node)
-    if (this.clip !== this.idleClip) this.play(this.idleClip, true)
+    if (this.clipOwner === node.id && this.clip !== this.idleClip) this.play(this.idleClip, true)
+    if (this.clipOwner === node.id) this.clipOwner = null
     m.scratch = {}
   }
 
@@ -268,7 +315,7 @@ export class NpcBrain {
       return def.start(m.api, node)
     }
     if (def.update) return def.update(m.api, node)
-    return this.move || this.input.now < m.until ? 'running' : 'success'
+    return m.api.moving || this.input.now < m.until ? 'running' : 'success'
   }
 
   private createApi(): NpcApi {
@@ -321,6 +368,21 @@ export class NpcBrain {
     Object.defineProperty(api, 'memory', { get: () => m.scratch })
     Object.defineProperty(api, 'store', { value: store })
     Object.defineProperty(api, 'waitFor', { value: (ms: number) => (m.until = this.input.now + ms) })
+    Object.defineProperty(api, 'moving', { get: () => this.move !== null && this.moveOwner === node.id })
+    Object.defineProperty(api, 'moveTo', {
+      value: (to: Vec3, speed: number, clip?: string) => {
+        const status = this.moveTo(to, speed, clip)
+        if (status === 'running') this.moveOwner = node.id
+        if (status === 'running' && clip) this.clipOwner = node.id
+        return status
+      },
+    })
+    Object.defineProperty(api, 'play', {
+      value: (clip: string, loop = false) => {
+        this.play(clip, loop)
+        this.clipOwner = node.id
+      },
+    })
     return api
   }
 
@@ -383,6 +445,7 @@ export class NpcBrain {
     this.position = this.positionAt(this.input.now)
     this.move = null
     this.legs = []
+    this.moveOwner = null
     if (this.moveClip && this.clip === this.moveClip) this.play(this.idleClip, true)
     this.moveClip = null
     this.changed = true

@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest'
-import { NpcBrain, createRegistry, defineTask, parseBehaviorFile, type BehaviorFile, type Target, type Vec3 } from '../src/index.ts'
+import { NpcBrain, createRegistry, defineComposite, defineTask, parseBehaviorFile, type BehaviorFile, type Target, type Vec3 } from '../src/index.ts'
 
 function fileOf(root: unknown, extra: Record<string, unknown> = {}): BehaviorFile {
   return parseBehaviorFile({ version: 1, trees: { t: { name: 'T', points: [], ...extra, root } } })
@@ -195,5 +195,79 @@ describe('custom nodes', () => {
     brain.tick(at(0))
     expect(brain.state().say).toBe('HEY HEY')
     expect(() => createRegistry({ tasks: { wait: defineTask({ label: 'x', fields: {}, start: () => 'success' }) } })).toThrow(/already exists/)
+  })
+})
+
+describe('Simple Parallel', () => {
+  const walkAndTalk = (finish: string) => ({
+    id: 'par',
+    type: 'parallel',
+    finish,
+    children: [
+      { id: 'go', type: 'move_to', point: 'p', stop: 0, speed: 1, clip: 'walk' },
+      { id: 'talk', type: 'sequence', children: [{ id: 'hi', type: 'say', lines: ['Hi'], seconds: 1.5 }, { id: 'nod', type: 'play_animation', clip: 'nod', seconds: 1, loop: false }] },
+    ],
+  })
+
+  test('the background branch runs again and again while the main task walks, and does not stop the walk', () => {
+    const brain = brainOf({ id: 'root', type: 'sequence', children: [walkAndTalk('immediate'), { id: 'w', type: 'wait', min: 60, max: 60 }] }, { points: { p: [4, 0, 0] } })
+    brain.tick(at(0))
+    expect(brain.state()).toMatchObject({ say: 'Hi', clip: 'walk', move: { x: 4 } })
+    brain.tick(at(1500))
+    brain.tick(at(1600))
+    expect(brain.state(1600)).toMatchObject({ clip: 'nod', move: { x: 4 } })
+    brain.tick(at(2600))
+    brain.tick(at(2700))
+    expect(brain.debug().active).toContain('hi')
+    brain.tick(at(4000))
+    expect(brain.state()).toMatchObject({ x: 4, move: null })
+    expect(brain.debug().results.par?.status).toBe('success')
+    expect(brain.debug().active).toEqual(['root', 'w'])
+  })
+
+  test('delayed waits for the background branch to end', () => {
+    const brain = brainOf({ id: 'root', type: 'sequence', children: [walkAndTalk('delayed'), { id: 'w', type: 'wait', min: 60, max: 60 }] }, { points: { p: [1, 0, 0] } })
+    brain.tick(at(0))
+    brain.tick(at(1000))
+    expect(brain.debug().active).toContain('par')
+    brain.tick(at(1500))
+    brain.tick(at(2500))
+    expect(brain.debug().results.par?.status).toBe('success')
+    expect(brain.debug().active).toEqual(['root', 'w'])
+  })
+
+  test('refuses a composite as main child and a third child', () => {
+    const wait = { id: 'w', type: 'wait', min: 1, max: 1 }
+    expect(() => fileOf({ id: 'par', type: 'parallel', finish: 'immediate', children: [{ id: 's', type: 'sequence', children: [wait] }, { ...wait, id: 'w2' }] })).toThrow(/must be a task/)
+    expect(() => fileOf({ id: 'par', type: 'parallel', finish: 'immediate', children: [wait, { ...wait, id: 'w2' }, { ...wait, id: 'w3' }] })).toThrow(/2 to 2 entries/)
+  })
+})
+
+describe('custom composites', () => {
+  test('a composite defined with defineComposite runs its children through ctx', () => {
+    const registry = createRegistry({
+      composites: {
+        backwards: defineComposite({
+          label: 'Backwards Sequence',
+          fields: {},
+          run(ctx) {
+            let index = (ctx.memory.index as number | undefined) ?? ctx.childCount - 1
+            while (index >= 0) {
+              const status = ctx.tick(index)
+              if (status !== 'success') return status
+              ctx.memory.index = --index
+            }
+            return 'success'
+          },
+        }),
+      },
+    })
+    const set = (id: string, value: string) => ({ id, type: 'set_value', key: 'last', op: 'set', value })
+    const file = parseBehaviorFile({ version: 1, trees: { t: { name: 'T', keys: [{ key: 'last', type: 'text', value: '' }], root: { id: 'b', type: 'backwards', children: [set('first', 'first'), set('second', 'second')] } } } }, registry)
+    const brain = new NpcBrain({ file, tree: 't', home: [0, 0, 0], registry })
+    brain.tick(at(0))
+    expect(brain.get('last')).toBe('first')
+    expect(brain.debug().results.second?.at).toBe(0)
+    expect(() => createRegistry({ composites: { bad: { label: 'Bad', fields: {} } } })).toThrow(/needs a run/)
   })
 })

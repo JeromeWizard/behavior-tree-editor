@@ -1,6 +1,6 @@
 import { builtins } from './builtins.ts'
 import { decoratorFields, serviceFields, type Field, type Fields, type Registry, type TreeScope } from './registry.ts'
-import { BUILT_IN_POINTS, COMPOSITES, isComposite, type BbValue, type BehaviorFile, type BehaviorTree, type BlackboardKey, type BtNode, type Decorator, type KeyType, type Service } from './types.ts'
+import { BUILT_IN_POINTS, isComposite, type BbValue, type BehaviorFile, type BehaviorTree, type BlackboardKey, type BtNode, type Decorator, type KeyType, type Service } from './types.ts'
 
 export const LIMITS = { trees: 100, points: 32, keys: 32, nodes: 500, depth: 16, children: 16, decorators: 8, services: 4, name: 60, text: 200, number: 1_000_000_000, subtreeDepth: 4, pos: 1_000_000 }
 export const SUBTREE_SEPARATOR = '/'
@@ -134,9 +134,9 @@ function nodeFields(raw: unknown, path: string, walk: Walk, parent: string | nul
   if (depth > LIMITS.depth) fail(path, `at most ${LIMITS.depth} levels`)
   const { registry } = walk
   const type = (raw as Json | null)?.type
-  const composite = typeof type === 'string' && (COMPOSITES as readonly string[]).includes(type)
-  const json = composite
-    ? objectAt(raw, path, ['id', 'type', 'decorators', 'weight', 'pos', 'services', 'children'])
+  const compositeDef = typeof type === 'string' ? registry.composites[type] : undefined
+  const json = compositeDef
+    ? typedAt(registry.composites, (t) => registry.composites[t]!.fields, raw, path, ['id', 'decorators', 'weight', 'pos', 'services', 'children'], walk)
     : typedAt(registry.tasks, (t) => registry.tasks[t]!.fields, raw, path, ['id', 'decorators', 'weight', 'pos'], walk)
   const id = keyAt(json.id, `${path}.id`)
   if (walk.ids.has(id)) fail(`${path}.id`, `"${id}" is used by another node`)
@@ -152,9 +152,12 @@ function nodeFields(raw: unknown, path: string, walk: Walk, parent: string | nul
   if (json.weight !== undefined && parent !== 'random') fail(`${path}.weight`, 'weight only exists under a random composite')
   const weight = json.weight === undefined ? 1 : (fieldAt({ kind: 'number', min: 1, max: 100, default: 1 }, json.weight, `${path}.weight`, walk, undefined) as number)
   const node: BtNode = { ...json, id, type: type as string, decorators, ...(parent === 'random' ? { weight } : {}) }
-  if (composite) {
+  if (compositeDef) {
     node.services = arrayAt(json.services ?? [], `${path}.services`, LIMITS.services).map((s, i) => typedAt(registry.services, (t) => serviceFields(registry.services[t]!), s, `${path}.services[${i}]`, [], walk) as Service)
-    node.children = arrayAt(json.children, `${path}.children`, LIMITS.children, 1).map((c, i) => nodeAt(c, `${path}.children[${i}]`, walk, type as string, depth + 1))
+    const max = Math.min(compositeDef.maxChildren ?? LIMITS.children, LIMITS.children)
+    node.children = arrayAt(json.children, `${path}.children`, max, compositeDef.minChildren ?? 1).map((c, i) => nodeAt(c, `${path}.children[${i}]`, walk, type as string, depth + 1))
+    const problem = compositeDef.validateChildren?.(node.children)
+    if (problem) fail(`${path}.children`, problem)
   }
   return node
 }
