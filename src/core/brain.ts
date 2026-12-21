@@ -1,6 +1,6 @@
 import { builtins } from './builtins.ts'
 import type { CompositeApi, ConditionDef, NpcApi, Registry, TaskApi } from './registry.ts'
-import { inlineSubtrees } from './validate.ts'
+import { inlineSubtrees, own, valueMatches } from './validate.ts'
 import { isComposite, type BbValue, type BehaviorFile, type BehaviorTree, type BtNode, type CompositeNode, type Decorator, type Status, type Target, type Vec3 } from './types.ts'
 
 export interface TickInput {
@@ -52,9 +52,17 @@ interface Memory {
   scratch: Record<string, unknown>
   api: TaskApi | null
   compositeApi: CompositeApi | null
+  ownedMove: boolean
 }
 
 const ARRIVED = 0.05
+
+interface Leg {
+  from: Vec3
+  to: Vec3
+  start: number
+  end: number
+}
 
 export class NpcBrain {
   readonly tree: BehaviorTree
@@ -77,8 +85,8 @@ export class NpcBrain {
   private moveClip: string | null = null
   private moveOwner: string | null = null
   private clipOwner: string | null = null
-  private move: { from: Vec3; to: Vec3; start: number; end: number } | null = null
-  private legs: Array<{ to: Vec3; ms: number }> = []
+  private move: Leg | null = null
+  private legs: Leg[] = []
   private sayText: string | null = null
   private sayUntil = 0
   private targetId: string | null = null
@@ -87,7 +95,7 @@ export class NpcBrain {
 
   constructor(options: BrainOptions) {
     this.tree = inlineSubtrees(options.file, options.tree)
-    const missing = this.tree.points.find((p) => !options.points?.[p])
+    const missing = this.tree.points.find((p) => !own(options.points ?? {}, p))
     if (missing) throw new Error(`tree "${options.tree}" needs the point "${missing}"`)
     this.registry = options.registry ?? builtins
     this.home = [...options.home]
@@ -114,7 +122,8 @@ export class NpcBrain {
 
   state(now = this.input.now): NpcState {
     const [x, y, z] = this.positionAt(now)
-    const move = this.move ? { x: this.move.to[0], y: this.move.to[1], z: this.move.to[2], ms: Math.max(0, this.move.end - now) } : null
+    const leg = this.legAt(now)
+    const move = leg ? { x: leg.to[0], y: leg.to[1], z: leg.to[2], ms: Math.max(0, leg.end - now) } : null
     return { x, y, z, ry: this.ry, clip: this.clip, clipLoop: this.clipLoop, clipSeq: this.clipSeq, move, say: this.sayText }
   }
 
@@ -134,14 +143,14 @@ export class NpcBrain {
   set(key: string, value: BbValue): void {
     const declared = this.tree.keys.find((k) => k.key === key)
     if (!declared) throw new Error(`the tree has no blackboard key "${key}"`)
-    if (typeof value !== (declared.type === 'bool' ? 'boolean' : declared.type === 'text' ? 'string' : 'number')) throw new Error(`"${key}" is a ${declared.type} key`)
+    if (!valueMatches(declared.type, value)) throw new Error(`"${key}" is a ${declared.type} key: ${String(value)} does not fit`)
     this.values.set(key, value)
   }
 
   private mem(node: BtNode): Memory {
     let m = this.memory.get(node.id)
     if (!m) {
-      m = { running: false, started: false, cooldownUntil: 0, loops: 0, index: 0, chosen: -1, until: 0, serviceAt: [], scratch: {}, api: null, compositeApi: null }
+      m = { running: false, started: false, cooldownUntil: 0, loops: 0, index: 0, chosen: -1, until: 0, serviceAt: [], scratch: {}, api: null, compositeApi: null, ownedMove: false }
       this.memory.set(node.id, m)
     }
     return m
@@ -202,6 +211,7 @@ export class NpcBrain {
       const status = this.run(node.children[m.index]!)
       if (status === 'running') return status
       if (status === (node.type === 'selector' ? 'success' : 'failure')) return status
+      if (node.type === 'selector') this.watched(m)[node.children[m.index]!.id] = this.canEnter(node.children[m.index]!)
       m.index++
     }
     return node.type === 'selector' ? 'failure' : 'success'
@@ -242,11 +252,19 @@ export class NpcBrain {
     }
   }
 
+  private watched(m: Memory): Record<string, boolean> {
+    return (m.scratch.watch ??= {}) as Record<string, boolean>
+  }
+
   private checkLowerAborts(node: CompositeNode, m: Memory): void {
+    const watch = this.watched(m)
     for (let j = 0; j < m.index && j < node.children.length; j++) {
       const child = node.children[j]!
-      const watches = child.decorators.some((d) => d.abort === 'lower' || d.abort === 'both')
-      if (!watches || !this.canEnter(child)) continue
+      if (!child.decorators.some((d) => d.abort === 'lower' || d.abort === 'both')) continue
+      const pass = this.canEnter(child)
+      const was = watch[child.id]
+      watch[child.id] = pass
+      if (!pass || was !== false) continue
       const running = node.children[m.index]
       if (running) this.deactivate(running, true)
       m.index = j
@@ -291,6 +309,7 @@ export class NpcBrain {
   private stopTask(node: BtNode, m: Memory): void {
     if (isComposite(node) || !m.started) return
     m.started = false
+    m.ownedMove = false
     if (this.moveOwner === node.id) this.stopMoving()
     this.registry.tasks[node.type]!.stop?.(m.api!, node)
     if (this.clipOwner === node.id && this.clip !== this.idleClip) this.play(this.idleClip, true)
@@ -315,7 +334,8 @@ export class NpcBrain {
       return def.start(m.api, node)
     }
     if (def.update) return def.update(m.api, node)
-    return m.api.moving || this.input.now < m.until ? 'running' : 'success'
+    if (m.api.moving || this.input.now < m.until) return 'running'
+    return m.ownedMove && this.moveOwner !== node.id ? 'failure' : 'success'
   }
 
   private createApi(): NpcApi {
@@ -371,12 +391,13 @@ export class NpcBrain {
     Object.defineProperty(api, 'moving', { get: () => this.move !== null && this.moveOwner === node.id })
     Object.defineProperty(api, 'moveTo', {
       value: (to: Vec3, speed: number, clip?: string) => {
-        const status = this.moveTo(to, speed, clip)
-        if (status === 'running') this.moveOwner = node.id
+        const status = this.moveTo(to, speed, clip, node.id)
+        if (status === 'running') m.ownedMove = true
         if (status === 'running' && clip) this.clipOwner = node.id
         return status
       },
     })
+    Object.defineProperty(api, 'stopMoving', { value: () => this.moveOwner === node.id && this.stopMoving() })
     Object.defineProperty(api, 'play', {
       value: (clip: string, loop = false) => {
         this.play(clip, loop)
@@ -399,27 +420,32 @@ export class NpcBrain {
       const t = this.target()
       return t ? [t.x, t.y, t.z] : null
     }
-    const p = this.points[point]
+    const p = own(this.points, point)
     return p ? [...p] : null
   }
 
-  private moveTo(to: Vec3, speed: number, clip?: string): Status {
+  private moveTo(to: Vec3, speed: number, clip?: string, owner: string | null = null): Status {
     const now = this.input.now
     const from = this.positionAt(now)
-    this.position = from
     if (Math.hypot(to[0] - from[0], to[1] - from[1], to[2] - from[2]) < ARRIVED) {
-      this.stopMoving()
+      if (this.moveOwner === null || this.moveOwner === owner) this.stopMoving()
       return 'success'
     }
+    this.position = from
+    let start = now
     let previous = from
-    this.legs = this.route(from, to).map((point) => {
-      const ms = (Math.hypot(point[0] - previous[0], point[1] - previous[1], point[2] - previous[2]) / speed) * 1000
-      previous = point
-      return { to: [...point], ms }
+    const legs = this.route(from, to).map((point): Leg => {
+      const end = start + (Math.hypot(point[0] - previous[0], point[1] - previous[1], point[2] - previous[2]) / speed) * 1000
+      const leg = { from: previous, to: [...point] as Vec3, start, end }
+      previous = leg.to
+      start = end
+      return leg
     })
-    const first = this.legs.shift()
+    const first = legs.shift()
     if (!first) throw new Error('route() returned no point')
-    this.move = { from, to: first.to, start: now, end: now + first.ms }
+    this.move = first
+    this.legs = legs
+    this.moveOwner = owner
     this.face(first.to)
     if (clip) {
       this.moveClip = clip
@@ -432,9 +458,8 @@ export class NpcBrain {
   private advanceMove(): void {
     while (this.move && this.input.now >= this.move.end) {
       this.position = [...this.move.to]
-      const next = this.legs.shift()
-      this.move = next ? { from: [...this.position], to: next.to, start: this.move.end, end: this.move.end + next.ms } : null
-      if (next) this.face(next.to)
+      this.move = this.legs.shift() ?? null
+      if (this.move) this.face(this.move.to)
       else if (this.moveClip && this.clip === this.moveClip) this.play(this.idleClip, true)
       this.changed = true
     }
@@ -473,9 +498,15 @@ export class NpcBrain {
     this.changed = true
   }
 
+  private legAt(now: number): Leg | null {
+    if (!this.move) return null
+    return [this.move, ...this.legs].find((leg) => now < leg.end) ?? this.legs.at(-1) ?? this.move
+  }
+
   private positionAt(now: number): Vec3 {
-    if (!this.move) return [...this.position]
-    const { from, to, start, end } = this.move
+    const leg = this.legAt(now)
+    if (!leg) return [...this.position]
+    const { from, to, start, end } = leg
     const t = Math.min(1, Math.max(0, (now - start) / Math.max(1, end - start)))
     return [from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t]
   }

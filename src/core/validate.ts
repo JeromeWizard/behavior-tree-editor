@@ -2,7 +2,7 @@ import { builtins } from './builtins.ts'
 import { decoratorFields, serviceFields, type Field, type Fields, type Registry, type TreeScope } from './registry.ts'
 import { BUILT_IN_POINTS, isComposite, type BbValue, type BehaviorFile, type BehaviorTree, type BlackboardKey, type BtNode, type Decorator, type KeyType, type Service } from './types.ts'
 
-export const LIMITS = { trees: 100, points: 32, keys: 32, nodes: 500, depth: 16, children: 16, decorators: 8, services: 4, name: 60, text: 200, number: 1_000_000_000, subtreeDepth: 4, pos: 1_000_000 }
+export const LIMITS = { trees: 100, points: 32, keys: 32, nodes: 500, inlinedNodes: 2000, depth: 16, children: 16, decorators: 8, services: 4, name: 60, text: 200, number: 1_000_000_000, subtreeDepth: 4, pos: 1_000_000 }
 export const SUBTREE_SEPARATOR = '/'
 const KEY = /^[a-z0-9_]+$/
 const KEY_TYPES: readonly string[] = ['number', 'bool', 'text']
@@ -37,8 +37,12 @@ function arrayAt(value: unknown, path: string, max: number, min = 0): unknown[] 
   return value
 }
 
+export function own<T>(record: Readonly<Record<string, T>>, key: string): T | undefined {
+  return Object.hasOwn(record, key) ? record[key] : undefined
+}
+
 function keyAt(value: unknown, path: string): string {
-  if (typeof value !== 'string' || !KEY.test(value)) fail(path, `expected a key matching ${KEY}`)
+  if (typeof value !== 'string' || !KEY.test(value) || value === '__proto__') fail(path, `expected a key matching ${KEY}, other than __proto__`)
   return value
 }
 
@@ -58,12 +62,14 @@ function fieldsAt(fields: Fields, json: Json, path: string, scope: TreeScope): J
   let keyType: KeyType | undefined
   for (const [name, field] of Object.entries(fields)) {
     const at = `${path}.${name}`
-    const value = json[name]
+    const value = json[name] === undefined && 'default' in field ? clone(field.default) : json[name]
     out[name] = fieldAt(field, value, at, scope, keyType)
     if (field.kind === 'key') keyType = scope.keys.find((k) => k.key === value)!.type
   }
   return out
 }
+
+const clone = <T>(value: T): T => (Array.isArray(value) ? ([...value] as T) : value)
 
 function fieldAt(field: Field, value: unknown, path: string, scope: TreeScope, keyType: KeyType | undefined): unknown {
   switch (field.kind) {
@@ -106,7 +112,7 @@ function fieldAt(field: Field, value: unknown, path: string, scope: TreeScope, k
 
 function typedAt(table: Record<string, { fields: Fields; validate?(p: any, s: TreeScope): string | null }>, fieldsOf: (type: string) => Fields, raw: unknown, path: string, extra: readonly string[], scope: TreeScope): Json {
   const type = (raw as Json | null)?.type
-  if (typeof type !== 'string' || !table[type]) fail(`${path}.type`, `unknown type ${JSON.stringify(type)}`)
+  if (typeof type !== 'string' || !own(table, type)) fail(`${path}.type`, `unknown type ${JSON.stringify(type)}`)
   const fields = fieldsOf(type)
   const json = objectAt(raw, path, ['type', ...extra, ...Object.keys(fields)])
   const params = { ...json, type, ...fieldsAt(fields, json, path, scope) }
@@ -134,7 +140,7 @@ function nodeFields(raw: unknown, path: string, walk: Walk, parent: string | nul
   if (depth > LIMITS.depth) fail(path, `at most ${LIMITS.depth} levels`)
   const { registry } = walk
   const type = (raw as Json | null)?.type
-  const compositeDef = typeof type === 'string' ? registry.composites[type] : undefined
+  const compositeDef = typeof type === 'string' ? own(registry.composites, type) : undefined
   const json = compositeDef
     ? typedAt(registry.composites, (t) => registry.composites[t]!.fields, raw, path, ['id', 'decorators', 'weight', 'pos', 'services', 'children'], walk)
     : typedAt(registry.tasks, (t) => registry.tasks[t]!.fields, raw, path, ['id', 'decorators', 'weight', 'pos'], walk)
@@ -189,24 +195,42 @@ function subtreesOf(node: BtNode): string[] {
 }
 
 function checkSubtrees(trees: Record<string, BehaviorTree>): void {
+  const size = new Map<string, number>()
+  const depth = new Map<string, number>()
+  const visiting = new Set<string>()
   const visit = (key: string, chain: string[]): void => {
-    if (chain.includes(key)) fail(`trees.${chain[0]}`, `Run Behavior loops: ${[...chain, key].join(' -> ')}`)
-    if (chain.length > LIMITS.subtreeDepth) fail(`trees.${chain[0]}`, `Run Behavior goes at most ${LIMITS.subtreeDepth} trees deep`)
+    if (size.has(key)) return
+    if (visiting.has(key)) fail(`trees.${chain[0] ?? key}`, `Run Behavior loops: ${[...chain, key].join(' -> ')}`)
+    visiting.add(key)
     const tree = trees[key]!
-    for (const subKey of subtreesOf(tree.root)) {
-      const sub = trees[subKey] ?? fail(`trees.${key}`, `no tree "${subKey}"`)
+    const calls = new Map<string, number>()
+    const nodes = (node: BtNode): number => {
+      if (node.type === 'run_behavior') calls.set(node.tree as string, (calls.get(node.tree as string) ?? 0) + 1)
+      return 1 + (isComposite(node) ? node.children.reduce((sum, c) => sum + nodes(c), 0) : 0)
+    }
+    let total = nodes(tree.root)
+    let deepest = 1
+    for (const [subKey, count] of calls) {
+      const sub = own(trees, subKey) ?? fail(`trees.${key}`, `no tree "${subKey}"`)
       const point = sub.points.find((p) => !tree.points.includes(p))
       if (point) fail(`trees.${key}`, `"${subKey}" uses the point ${point}, missing here`)
       const bbKey = sub.keys.find((k) => tree.keys.find((c) => c.key === k.key)?.type !== k.type)
       if (bbKey) fail(`trees.${key}`, `"${subKey}" uses the ${bbKey.type} key ${bbKey.key}, missing here or of another type`)
       visit(subKey, [...chain, key])
+      total += count * size.get(subKey)!
+      deepest = Math.max(deepest, 1 + depth.get(subKey)!)
     }
+    if (deepest > LIMITS.subtreeDepth + 1) fail(`trees.${key}`, `Run Behavior goes at most ${LIMITS.subtreeDepth} trees deep`)
+    if (total > LIMITS.inlinedNodes) fail(`trees.${key}`, `${total} nodes once Run Behavior is inlined, at most ${LIMITS.inlinedNodes}`)
+    visiting.delete(key)
+    size.set(key, total)
+    depth.set(key, deepest)
   }
   for (const key of Object.keys(trees)) {
     try {
       visit(key, [])
     } catch (error) {
-      if (error instanceof BehaviorFileError) throw new BehaviorFileError(error.path, error.problem, key)
+      if (error instanceof BehaviorFileError) throw new BehaviorFileError(error.path, error.problem, error.tree ?? key)
       throw error
     }
   }
@@ -236,7 +260,7 @@ function prefixIds(node: BtNode, prefix: string): BtNode {
 }
 
 export function inlineSubtrees(file: BehaviorFile, key: string): BehaviorTree {
-  const tree = file.trees[key] ?? fail('trees', `no tree "${key}"`)
+  const tree = own(file.trees, key) ?? fail('trees', `no tree "${key}"`)
   const expand = (node: BtNode): BtNode => {
     if (node.type === 'run_behavior') {
       const sub = expand(file.trees[node.tree as string]!.root)

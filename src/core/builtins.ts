@@ -33,7 +33,6 @@ function follow(npc: TaskApi, p: { point: string; distance: number; speed: numbe
   return 'running'
 }
 
-const moving = (npc: TaskApi) => (npc.moving ? 'running' : 'success')
 
 const COMPARE = {
   eq: (a: BbValue, b: BbValue) => a === b,
@@ -58,7 +57,7 @@ export const builtins: Registry = {
       fields: { finish: { kind: 'choice', options: ['immediate', 'delayed'], default: 'immediate', label: 'Finish mode' } },
       minChildren: 2,
       maxChildren: 2,
-      validateChildren: (children) => (Array.isArray(children[0]?.children) ? 'the main child of a Simple Parallel must be a task' : null),
+      validateChildren: (children) => (Array.isArray(children[0]?.children) || children[0]?.type === 'run_behavior' ? 'the main child of a Simple Parallel must be a task, not a composite or Run Behavior' : null),
     },
   },
   tasks: {
@@ -71,7 +70,6 @@ export const builtins: Registry = {
         const to = npc.resolve(p.point)
         return to ? npc.moveTo(short(npc.position, to, p.stop), p.speed, p.clip) : 'failure'
       },
-      update: moving,
     }),
     wander: defineTask<{ radius: number; speed: number; clip: string }>({
       label: 'Wander',
@@ -84,7 +82,6 @@ export const builtins: Registry = {
         const [x, y, z] = npc.home
         return npc.moveTo([x + Math.sin(a) * r, y, z + Math.cos(a) * r], p.speed, p.clip)
       },
-      update: moving,
     }),
     patrol: defineTask<{ points: string[]; speed: number; clip: string }>({
       label: 'Patrol',
@@ -97,7 +94,6 @@ export const builtins: Registry = {
         const to = npc.resolve(p.points[index]!)
         return to ? npc.moveTo(to, p.speed, p.clip) : 'failure'
       },
-      update: moving,
     }),
     follow: defineTask<{ point: string; distance: number; speed: number; clip: string }>({
       label: 'Follow',
@@ -120,7 +116,6 @@ export const builtins: Registry = {
         const a = d < 0.01 ? npc.random() * Math.PI * 2 : Math.atan2(npc.position[0] - from[0], npc.position[2] - from[2])
         return npc.moveTo([from[0] + Math.sin(a) * p.distance, npc.position[1], from[2] + Math.cos(a) * p.distance], p.speed, p.clip)
       },
-      update: moving,
     }),
     wait: defineTask<{ min: number; max: number }>({
       label: 'Wait',
