@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>game-npc-ai example</title>
+    <style>
+      body { margin: 0; background: #0f1013; color: #d6d6dc; font: 13px system-ui, sans-serif; }
+      header { display: flex; gap: 8px; align-items: center; padding: 8px 12px; }
+      header h1 { font-size: 15px; margin: 0 12px 0 0; }
+      header button { font: inherit; color: inherit; background: #2c2f36; border: 1px solid #34363d; border-radius: 4px; padding: 4px 10px; cursor: pointer; }
+      header .hint { color: #8b8d96; margin-left: auto; }
+      #scene { position: relative; height: 42vh; min-height: 260px; }
+      #scene canvas { display: block; width: 100%; height: 100%; }
+      .bubble { position: absolute; transform: translate(-50%, -100%); background: #fff; color: #111; padding: 3px 8px; border-radius: 8px; white-space: nowrap; pointer-events: none; }
+      npc-tree-editor { height: calc(58vh - 46px); min-height: 420px; }
+    </style>
+  </head>
+  <body>
+    <header>
+      <h1>game-npc-ai</h1>
+      <button id="download">Download JSON</button>
+      <button id="reset">Reset trees</button>
+      <span class="hint">Click the ground to move the orange player. The editor shows live debug for the NPC that runs the open tree.</span>
+    </header>
+    <div id="scene"></div>
+    <npc-tree-editor></npc-tree-editor>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>
