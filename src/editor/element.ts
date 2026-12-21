@@ -1,9 +1,9 @@
 import { builtins } from '../core/builtins.ts'
 import type { NpcDebug } from '../core/brain.ts'
 import { decoratorFields, defaultsOf, defaultValue, serviceFields, type Field, type Fields, type Registry, type TreeScope } from '../core/registry.ts'
-import { COMPOSITES, type BehaviorFile, type BehaviorTree, type BtNode, type KeyType } from '../core/types.ts'
+import type { BehaviorFile, BehaviorTree, BtNode, KeyType } from '../core/types.ts'
 import { BehaviorFileError, parseBehaviorFile } from '../core/validate.ts'
-import { CARD_WIDTH, allNodes, attach, createNode, detach, findNode, isCompositeType, layout, move, newTree, parentOf, sortByX, withPositions } from './edit.ts'
+import { CARD_WIDTH, allNodes, attach, createNode, detach, findNode, layout, move, newTree, parentOf, renameAll, sortByX, withPositions } from './edit.ts'
 import { STYLE } from './style.ts'
 
 export interface ChangeDetail {
@@ -18,15 +18,11 @@ type Drag =
   | { kind: 'pan'; start: [number, number]; view: [number, number] }
   | { kind: 'pin'; id: string; from: 'top' | 'bottom'; start: [number, number] }
 
-const COMPOSITE_INFO: Record<string, { label: string; description: string }> = {
-  selector: { label: 'Selector', description: 'Runs its children left to right until one succeeds.' },
-  sequence: { label: 'Sequence', description: 'Runs its children left to right until one fails.' },
-  random: { label: 'Random', description: 'Runs one child picked by weight.' },
-}
 const RESULT_MS = 2500
 
 const esc = (value: unknown): string => String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const clone = <T>(value: T): T => JSON.parse(JSON.stringify(value)) as T
+const hasChildren = (node: BtNode | null | undefined): boolean => Array.isArray(node?.children)
 const typing = (target: EventTarget | null) => target instanceof HTMLElement && (target.matches('input, textarea, select') || target.isContentEditable)
 
 function starterFile(registry: Registry): BehaviorFile {
@@ -47,6 +43,8 @@ export class NpcTreeEditor extends HTMLElement {
   private palette: Palette | null = null
   private debugValue: NpcDebug | null = null
   private pointer: [number, number] = [0, 0]
+  private readonly collapsed = new Set<string>()
+  private clipboard: BtNode | null = null
   private readonly root: ShadowRoot
 
   constructor() {
@@ -228,7 +226,7 @@ export class NpcTreeEditor extends HTMLElement {
   }
 
   private positions(): Map<string, [number, number]> {
-    return this.current ? layout(this.current.root) : new Map()
+    return this.current ? layout(this.current.root, this.collapsed) : new Map()
   }
 
   private renderGraph(): void {
@@ -243,18 +241,21 @@ export class NpcTreeEditor extends HTMLElement {
     }
     const positions = this.positions()
     const parentType = new Map(allNodes(tree.root).flatMap((n) => (n.children ?? []).map((c) => [c.id, n.type] as const)))
-    cards.innerHTML = allNodes(tree.root)
-      .map((node, order) => {
+    const order = new Map(allNodes(tree.root).map((n, i) => [n.id, i]))
+    cards.innerHTML = allNodes(tree.root, this.collapsed)
+      .map((node) => {
         const [x, y] = positions.get(node.id)!
-        const composite = isCompositeType(node.type)
+        const composite = hasChildren(node)
+        const folded = this.collapsed.has(node.id)
         const bad = this.error && this.error.tree === this.treeKey && this.error.node === node.id
         return `<div class="card ${composite ? 'composite' : 'task'} ${node.id === this.selected ? 'selected' : ''} ${bad ? 'bad' : ''}" data-node="${esc(node.id)}" style="left:${x}px;top:${y}px;width:${CARD_WIDTH}px">
           ${node.id === tree.root.id ? '' : '<div class="pin top" data-pin="top"></div>'}
           ${(node.decorators ?? []).map((d) => `<div class="deco">${esc(this.decoratorLabel(d.type))}${esc(this.summary(d))}</div>`).join('')}
-          <div class="head"><span class="order">${order}</span><b>${esc(this.label(node.type))}</b>${parentType.get(node.id) === 'random' ? `<span class="weight">×${esc(node.weight ?? 1)}</span>` : ''}<span class="result"></span></div>
+          <div class="head">${composite ? `<button class="fold" data-action="fold" data-node="${esc(node.id)}" title="${folded ? 'Unfold' : 'Fold'}">${folded ? '▸' : '▾'}</button>` : ''}<span class="order">${order.get(node.id)}</span><b>${esc(this.label(node.type))}</b>${parentType.get(node.id) === 'random' ? `<span class="weight">×${esc(node.weight ?? 1)}</span>` : ''}<span class="result"></span></div>
           <div class="id">${esc(node.id)}</div>
           <div class="sum">${esc(this.summary(node, ['id', 'type', 'decorators', 'services', 'children', 'weight', 'pos']))}</div>
           ${(node.services ?? []).map((s) => `<div class="svc">◆ ${esc(this.registryValue.services[s.type]?.label ?? s.type)}${esc(this.summary(s))}</div>`).join('')}
+          ${folded ? `<div class="folded">+${allNodes(node).length - 1} hidden</div>` : ''}
           ${composite ? '<div class="pin bottom" data-pin="bottom"></div>' : ''}
         </div>`
       })
@@ -281,7 +282,7 @@ export class NpcTreeEditor extends HTMLElement {
     if (!tree) return
     const cardOf = (id: string) => this.root.querySelector<HTMLElement>(`.card[data-node="${CSS.escape(id)}"]`)
     const paths: string[] = []
-    for (const node of allNodes(tree.root)) {
+    for (const node of allNodes(tree.root, this.collapsed)) {
       const from = cardOf(node.id)
       if (!from) continue
       for (const child of node.children ?? []) {
@@ -326,7 +327,7 @@ export class NpcTreeEditor extends HTMLElement {
   private readonly resultShown = new Map<string, { status: string; until: number }>()
 
   private label(type: string): string {
-    return COMPOSITE_INFO[type]?.label ?? this.registryValue.tasks[type]?.label ?? type
+    return (this.registryValue.composites[type] ?? this.registryValue.tasks[type])?.label ?? type
   }
 
   private decoratorLabel(type: string): string {
@@ -351,13 +352,14 @@ export class NpcTreeEditor extends HTMLElement {
         <li>Space, Tab or right-click: add a node</li><li>Drag a card; Shift drags its children too</li>
         <li>Drag the bottom pin of a composite onto a node to make it a child, or into the void to add one</li>
         <li>Drag the top pin of a node onto a composite to move it there</li><li>Delete: remove · Ctrl+Z / Ctrl+Shift+Z: undo / redo</li>
+        <li>Ctrl+C / X / V: copy, cut, paste (under the selected composite, or after the selected task) · Ctrl+D: duplicate</li><li>▾ on a composite folds its branch</li>
         <li>Drag the background to pan, wheel to zoom</li></ul>`
       return
     }
-    const composite = isCompositeType(node.type)
-    const info = composite ? COMPOSITE_INFO[node.type]! : this.registryValue.tasks[node.type]
+    const composite = hasChildren(node)
+    const info = composite ? this.registryValue.composites[node.type] : this.registryValue.tasks[node.type]
     const parent = parentOf(tree.root, node.id)
-    const fields: Fields = composite ? {} : (this.registryValue.tasks[node.type]?.fields ?? {})
+    const fields: Fields = info?.fields ?? {}
     el.innerHTML = `<h3>${esc(info?.label ?? node.type)}</h3><p class="hint">${esc(info?.description ?? 'Unknown node type for this registry.')}</p>
       <label>Id<input data-bind="node-id" value="${esc(node.id)}"></label>
       ${parent?.type === 'random' ? `<label>Weight<input type="number" min="1" max="100" data-bind="weight" value="${esc(node.weight ?? 1)}"></label>` : ''}
@@ -367,7 +369,7 @@ export class NpcTreeEditor extends HTMLElement {
       <select data-bind="add-decorator"><option value="">+ Decorator…</option>${Object.entries(this.registryValue.decorators).map(([t, d]) => `<option value="${esc(t)}">${esc(d.label)}</option>`).join('')}</select>
       ${composite ? `<h3>Services</h3>${(node.services ?? []).map((s, i) => this.subItem('svc', i, this.registryValue.services[s.type]?.label ?? s.type, s, this.registryValue.services[s.type] ? serviceFields(this.registryValue.services[s.type]!) : {})).join('')}
         <select data-bind="add-service"><option value="">+ Service…</option>${Object.entries(this.registryValue.services).map(([t, s]) => `<option value="${esc(t)}">${esc(s.label)}</option>`).join('')}</select>` : ''}
-      ${parent ? '<button class="danger" data-action="delete-node">Delete node</button>' : ''}`
+      ${parent ? '<div class="row node-actions"><button data-action="duplicate">Duplicate</button><button class="danger" data-action="delete-node">Delete node</button></div>' : ''}`
   }
 
   private subItem(kind: 'dec' | 'svc', index: number, label: string, item: Record<string, unknown>, fields: Fields): string {
@@ -436,7 +438,7 @@ export class NpcTreeEditor extends HTMLElement {
       if (query && !`${label} ${type}`.toLowerCase().includes(query)) return
       groups.set(category, [...(groups.get(category) ?? []), [type, label]])
     }
-    for (const type of COMPOSITES) add('Composites', type, COMPOSITE_INFO[type]!.label)
+    for (const [type, def] of Object.entries(this.registryValue.composites)) add(def.category ?? 'Composites', type, def.label)
     for (const [type, def] of Object.entries(this.registryValue.tasks)) add(def.category ?? 'Tasks', type, def.label)
     el.querySelector('.items')!.innerHTML =
       [...groups].map(([category, items]) => `<h4>${esc(category)}</h4>${items.map(([type, label]) => `<button data-action="pick" data-type="${esc(type)}">${esc(label)}</button>`).join('')}`).join('') || '<p class="hint">No node matches.</p>'
@@ -465,29 +467,54 @@ export class NpcTreeEditor extends HTMLElement {
       const root = file.trees[this.treeKey]!.root
       const node = createNode(this.registryValue, type, root, this.scope)
       id = node.id
-      const selected = this.selected ? findNode(root, this.selected) : null
-      let parentId = palette.parent
-      let index: number | undefined
-      if (!parentId && selected && isCompositeType(selected.type)) parentId = selected.id
-      if (!parentId && selected) {
-        const parent = parentOf(root, selected.id)
-        if (parent) {
-          parentId = parent.id
-          index = parent.children!.findIndex((c) => c.id === selected.id) + 1
-        }
-      }
-      if (!parentId && isCompositeType(root.type)) parentId = root.id
-      if (!parentId) return 'Select a composite to add a node under it.'
+      const place = this.insertionPoint(root, palette.parent)
+      if (typeof place === 'string') return place
       if (palette.at) {
-        withPositions(root)
+        withPositions(root, this.collapsed)
         node.pos = palette.at
-        if (node.children) node.children[0]!.pos = [palette.at[0], palette.at[1] + 170]
+        node.children?.forEach((child, i) => (child.pos = [palette.at![0] + i * 240, palette.at![1] + 170]))
       }
-      const refused = attach(root, node, parentId, index)
+      const refused = attach(root, node, place.parent, place.index)
       if (refused) return refused
-      if (palette.at) sortByX(root, layout(root))
+      if (palette.at) sortByX(root, layout(root, this.collapsed), this.collapsed)
     })
     this.closePalette()
+    if (done) this.select(id)
+  }
+
+  private insertionPoint(root: BtNode, parent: string | null): { parent: string; index?: number } | string {
+    if (parent) return { parent }
+    const selected = this.selected ? findNode(root, this.selected) : null
+    if (selected && hasChildren(selected) && !this.collapsed.has(selected.id)) return { parent: selected.id }
+    const above = selected ? parentOf(root, selected.id) : null
+    if (selected && above) return { parent: above.id, index: above.children!.findIndex((c) => c.id === selected.id) + 1 }
+    if (hasChildren(root)) return { parent: root.id }
+    return 'Select a composite to add a node under it.'
+  }
+
+  private copy(): boolean {
+    const node = this.current && this.selected ? findNode(this.current.root, this.selected) : null
+    if (!node) return false
+    this.clipboard = clone(node)
+    this.say(`Copied ${node.id}.`)
+    return true
+  }
+
+  private paste(source: BtNode | null, after?: string): void {
+    if (!source || !this.current) return
+    let id = ''
+    const done = this.commit((file) => {
+      const root = file.trees[this.treeKey]!.root
+      const node = clone(source)
+      renameAll(node, root)
+      id = node.id
+      for (const n of allNodes(node)) if (n.pos) n.pos = [n.pos[0] + 40, n.pos[1] + 40]
+      const above = after ? parentOf(root, after) : null
+      const place = above ? { parent: above.id, index: above.children!.findIndex((c) => c.id === after) + 1 } : this.insertionPoint(root, null)
+      if (typeof place === 'string') return place
+      if (findNode(root, place.parent)?.type !== 'random') delete node.weight
+      return attach(root, node, place.parent, place.index)
+    })
     if (done) this.select(id)
   }
 
@@ -580,9 +607,23 @@ export class NpcTreeEditor extends HTMLElement {
         })
       case 'delete-node':
         return this.deleteSelected()
+      case 'duplicate':
+        return this.duplicate()
+      case 'fold': {
+        const id = target.dataset.node!
+        if (!this.collapsed.delete(id)) this.collapsed.add(id)
+        const node = this.current && findNode(this.current.root, id)
+        if (node && this.selected && this.selected !== id && findNode(node, this.selected)) this.select(id)
+        return this.renderGraph()
+      }
       case 'pick':
         return this.pick(target.dataset.type!)
     }
+  }
+
+  private duplicate(): void {
+    const node = this.current && this.selected ? findNode(this.current.root, this.selected) : null
+    if (node && node.id !== this.current!.root.id) this.paste(node, node.id)
   }
 
   private deleteSelected(): void {
@@ -709,7 +750,7 @@ export class NpcTreeEditor extends HTMLElement {
       this.select(id)
       const node = findNode(this.current.root, id)!
       const positions = this.positions()
-      const moving = e.shiftKey ? allNodes(node) : [node]
+      const moving = e.shiftKey ? allNodes(node, this.collapsed) : [node]
       this.drag = { kind: 'card', id, start: [e.clientX, e.clientY], origin: new Map(moving.map((n) => [n.id, positions.get(n.id)!])), snapshot: JSON.stringify(this.file), moved: false }
     } else {
       this.select(null)
@@ -732,7 +773,7 @@ export class NpcTreeEditor extends HTMLElement {
       const dy = (e.clientY - drag.start[1]) / this.view.zoom
       if (!drag.moved && Math.hypot(dx, dy) < 3) return
       const root = this.current!.root
-      if (!drag.moved) withPositions(root)
+      if (!drag.moved) withPositions(root, this.collapsed)
       drag.moved = true
       for (const [id, [x, y]] of drag.origin) {
         const node = findNode(root, id)!
@@ -756,7 +797,7 @@ export class NpcTreeEditor extends HTMLElement {
     if (!drag) return
     if (drag.kind === 'card' && drag.moved) {
       const root = this.current!.root
-      sortByX(root, layout(root))
+      sortByX(root, layout(root, this.collapsed), this.collapsed)
       this.undoStack.push(drag.snapshot)
       this.redoStack = []
       this.changed()
@@ -809,6 +850,18 @@ export class NpcTreeEditor extends HTMLElement {
     if (mod && e.key.toLowerCase() === 'z') {
       e.preventDefault()
       return e.shiftKey ? this.redo() : this.undo()
+    }
+    const key = e.key.toLowerCase()
+    if (mod && key === 'c') return void this.copy()
+    if (mod && key === 'x') {
+      if (this.current && this.selected === this.current.root.id) return this.say('The root cannot be cut.')
+      if (this.copy()) this.deleteSelected()
+      return
+    }
+    if (mod && key === 'v') return this.paste(this.clipboard)
+    if (mod && key === 'd') {
+      e.preventDefault()
+      return this.duplicate()
     }
     if (mod && e.key.toLowerCase() === 'y') {
       e.preventDefault()

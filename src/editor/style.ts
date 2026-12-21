@@ -13,7 +13,7 @@ label.check { display: flex; gap: 6px; align-items: center; }
 input, select, textarea, button { font: inherit; color: inherit; background: #15161a; border: 1px solid var(--line); border-radius: 4px; padding: 4px 6px; }
 label > input:not([type=checkbox]), label > select, label > textarea, aside > select, section > select { display: block; width: 100%; margin-top: 2px; }
 button { cursor: pointer; background: #2c2f36; } button:hover:not(:disabled) { border-color: var(--accent); } button:disabled { opacity: .45; cursor: default; }
-button.danger { margin-top: 14px; border-color: #6b2a2a; color: #ffb4b4; width: 100%; }
+button.danger { border-color: #6b2a2a; color: #ffb4b4; }
 .row { display: flex; gap: 6px; margin: 6px 0; } .row > input { flex: 1; min-width: 0; }
 .chips { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip { background: #2c2f36; border-radius: 10px; padding: 1px 4px 1px 8px; } .chip button { border: 0; background: none; padding: 0 3px; }
@@ -32,7 +32,8 @@ button.danger { margin-top: 14px; border-color: #6b2a2a; color: #ffb4b4; width: 
 .card.active { border-color: var(--active); box-shadow: 0 0 12px #4ade8088; }
 .head { display: flex; align-items: center; gap: 6px; } .head b { flex: 1; }
 .order { background: #15161a; border-radius: 8px; padding: 0 5px; font-size: 10px; color: #9a9ca6; }
-.weight { color: var(--accent); } .result.success { color: var(--active); } .result.failure { color: var(--bad); } .result { font-weight: bold; }
+.fold { border: 0; background: none; padding: 0 2px; color: #9a9ca6; } .folded { color: var(--accent); font-size: 11px; }
+.node-actions button { flex: 1; margin-top: 14px; } .weight { color: var(--accent); } .result.success { color: var(--active); } .result.failure { color: var(--bad); } .result { font-weight: bold; }
 .id { color: #8b8d96; font-size: 10px; } .sum { color: #b4b6bf; font-size: 11px; word-break: break-word; }
 .deco, .svc { margin: 0 -4px 4px; padding: 2px 6px; border-radius: 4px; font-size: 11px; color: #fff; }
 .deco { background: var(--deco); } .svc { background: var(--svc); margin: 4px -4px 0; }
