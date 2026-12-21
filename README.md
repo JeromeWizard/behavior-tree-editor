@@ -17,7 +17,7 @@ npm install three   # only for game-npc-ai/three
 
 | Import | Contents |
 |---|---|
-| `game-npc-ai` | `NpcBrain`, `parseBehaviorFile`, `createRegistry`, `defineTask`, `defineCondition`, `defineService`, types |
+| `game-npc-ai` | `NpcBrain`, `parseBehaviorFile`, `createRegistry`, `defineComposite`, `defineTask`, `defineCondition`, `defineService`, types |
 | `game-npc-ai/three` | `NpcView` |
 | `game-npc-ai/editor` | registers `<npc-tree-editor>`, exports `NpcTreeEditor` |
 
@@ -99,7 +99,14 @@ Which NPC runs which tree stays in your game code, not in the file.
 
 ## Nodes
 
-Composites: `selector` (first child that succeeds), `sequence` (until a child fails), `random` (one child picked by `weight`, 1 to 100).
+| Composite | Parameters | Effect |
+|---|---|---|
+| `selector` | | Runs its children left to right until one succeeds. |
+| `sequence` | | Runs its children left to right until one fails. |
+| `random` | | Runs one child picked by `weight` (1 to 100, on each child). |
+| `parallel` | `finish` (`immediate`, `delayed`) | Simple Parallel: exactly 2 children. The left one, a task, is the main task. While it runs, the right branch runs again and again in the background. `immediate` stops the background when the main task ends; `delayed` lets the background finish first. The result is the main task result. |
+
+In a Simple Parallel, each task controls only the move and the clip it started. If both branches move the NPC or play a clip, the last one to start wins: give the background branch tasks that do not move, such as Say or Set Value.
 
 | Task | Parameters | Effect |
 |---|---|---|
@@ -137,7 +144,7 @@ Observer aborts (`abort`, on conditions), checked on every tick:
 
 ## Your own nodes
 
-Declare a node once: its fields drive the validator, the editor's Details panel and its palette.
+Declare a node once: its fields drive the validator, the editor's Details panel and its palette. Composites, tasks, decorators and services all go through `createRegistry`.
 
 ```ts
 import { createRegistry, defineTask, defineCondition, defineService, NpcBrain, parseBehaviorFile } from 'game-npc-ai'
@@ -179,13 +186,37 @@ const brain = new NpcBrain({ file, tree: 'villager', home, points, registry })
 editor.registry = registry
 ```
 
+A composite gets `run(ctx, params)` on every tick while it runs, and returns a status. `ctx.tick(i)` runs child `i` for one tick and returns its status, `ctx.stop(i)` stops it, `ctx.childCount` counts the children, `ctx.memory` is reset each time the composite starts, `ctx.random()` is the brain's random. `minChildren`, `maxChildren` and `validateChildren(children)` restrict the children. When the composite ends, the brain stops all its children.
+
+```ts
+const registry = createRegistry({
+  composites: {
+    backwards: defineComposite({
+      label: 'Backwards Sequence',
+      fields: {},
+      run(ctx) {
+        let index = (ctx.memory.index as number | undefined) ?? ctx.childCount - 1
+        while (index >= 0) {
+          const status = ctx.tick(index)
+          if (status !== 'success') return status
+          ctx.memory.index = --index
+        }
+        return 'success'
+      },
+    }),
+  },
+})
+```
+
+Observer aborts of type `lower` only work under a `selector`.
+
 Field kinds: `number` (`min`, `max`, `integer`), `choice` (`options`), `bool`, `text` (`maxLength`), `lines`, `point`, `points`, `key` (a blackboard key, optionally of some `types`), `value` (typed by the `key` field before it), `tree`. Add `validate(params, scope)` to check fields together; return an error message or `null`.
 
 A task:
 
 - `start(npc, params)` returns `'success'`, `'failure'` or `'running'`.
 - `update(npc, params)` runs on the next ticks while it is running. Without it, the task runs while the NPC moves or until the time given to `npc.waitFor(ms)`.
-- `stop(npc, params)` runs when the task ends or is aborted. The brain stops the move and plays the idle clip itself.
+- `stop(npc, params)` runs when the task ends or is aborted. The brain stops the move and plays the idle clip itself, if this task started them.
 - `npc.memory` is reset on each run; `npc.store` is kept across runs (Patrol keeps its next point there).
 
 The `npc` object gives `now`, `hour`, `position`, `home`, `target`, `targets`, `moving`, `random()`, `resolve(point)`, `setTarget(id)`, `moveTo(to, speed, clip?)`, `stopMoving()`, `face(to)`, `play(clip, loop?)`, `say(text, seconds?)`, `get(key)`, `set(key, value)`.
@@ -226,6 +257,8 @@ setInterval(() => (editor.debug = brainOfOpenTree.debug()), 250)
 - Cards drag freely; Shift drags a card with its children. Children run left to right, in the order of their x.
 - The bottom pin of a composite, dragged onto a node, makes it a child; dragged into the void, it opens the palette there. The top pin of a node, dragged onto a composite, moves the node under it.
 - Space, Tab or right-click open the palette with search. Delete removes. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) undo and redo.
+- Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a node with its branch: under the selected composite, or after the selected task, with new ids. The clipboard works across the trees of the file. Ctrl+D (or Duplicate in the Details panel) puts a copy right after the node.
+- ▾ on a composite folds its branch, ▸ unfolds it. Folding is not saved in the file.
 - The Details panel edits the selected node, its decorators and services. The left panel edits trees, points and blackboard keys.
 - The status bar shows the first validation error; the faulty card turns red.
 - `editor.debug = brain.debug()`: running nodes glow green, the last result of each node shows ✓ or ✗ for 2.5 s, blackboard values show live.
@@ -240,7 +273,7 @@ The runtime has no DOM dependency. Tick every NPC on the server, broadcast `stat
 
 ## Limits
 
-Up to 100 trees, 500 nodes and 16 levels per tree, 16 children per composite, 8 decorators and 4 services per node, 32 points and 32 keys per tree (`LIMITS`). Custom composites are not supported: selector, sequence and random only. Only one task runs at a time per NPC (no parallel node).
+Up to 100 trees, 500 nodes and 16 levels per tree, 16 children per composite, 8 decorators and 4 services per node, 32 points and 32 keys per tree (`LIMITS`). An NPC has one body: two tasks that run together through a Simple Parallel share its move and clip.
 
 ## Development
 

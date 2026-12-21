@@ -3,29 +3,89 @@
   "trees": {
     "guard": {
       "name": "Guard",
-      "points": ["post_a", "post_b", "post_c"],
-      "keys": [{ "key": "alerts", "type": "number", "value": 0 }],
+      "points": [
+        "post_a",
+        "post_b",
+        "post_c"
+      ],
+      "keys": [
+        {
+          "key": "alerts",
+          "type": "number",
+          "value": 0
+        }
+      ],
       "root": {
         "id": "root",
         "type": "selector",
-        "services": [{ "type": "perceive", "radius": 7, "keep": 3, "interval": 0.25 }],
+        "services": [
+          {
+            "type": "perceive",
+            "radius": 7,
+            "keep": 3,
+            "interval": 0.25
+          }
+        ],
         "children": [
           {
             "id": "chase",
             "type": "sequence",
-            "decorators": [{ "type": "has_target", "invert": false, "abort": "both" }],
+            "decorators": [
+              {
+                "type": "has_target",
+                "invert": false,
+                "abort": "both"
+              }
+            ],
             "children": [
-              { "id": "halt", "type": "say", "lines": ["Halt!", "Stop right there!"], "seconds": 1.5 },
-              { "id": "count", "type": "set_value", "key": "alerts", "op": "add", "value": 1 },
-              { "id": "follow", "type": "follow", "point": "target", "distance": 1.8, "speed": 3.2, "clip": "run" }
+              {
+                "id": "halt",
+                "type": "say",
+                "lines": [
+                  "Halt!",
+                  "Stop right there!"
+                ],
+                "seconds": 1.5
+              },
+              {
+                "id": "count",
+                "type": "set_value",
+                "key": "alerts",
+                "op": "add",
+                "value": 1
+              },
+              {
+                "id": "follow",
+                "type": "follow",
+                "point": "target",
+                "distance": 1.8,
+                "speed": 3.2,
+                "clip": "run"
+              }
             ]
           },
           {
             "id": "rounds",
             "type": "sequence",
             "children": [
-              { "id": "patrol", "type": "patrol", "points": ["post_a", "post_b", "post_c"], "speed": 1.6, "clip": "walk" },
-              { "id": "look", "type": "play_animation", "clip": "look", "seconds": 2, "loop": true }
+              {
+                "id": "patrol",
+                "type": "patrol",
+                "points": [
+                  "post_a",
+                  "post_b",
+                  "post_c"
+                ],
+                "speed": 1.6,
+                "clip": "walk"
+              },
+              {
+                "id": "look",
+                "type": "play_animation",
+                "clip": "look",
+                "seconds": 2,
+                "loop": true
+              }
             ]
           }
         ]
@@ -33,38 +93,118 @@
     },
     "stroller": {
       "name": "Stroller",
-      "points": ["bench"],
+      "points": [
+        "bench"
+      ],
       "keys": [],
       "root": {
         "id": "root",
         "type": "selector",
-        "services": [{ "type": "perceive", "radius": 4, "keep": 1, "interval": 0.25 }],
+        "services": [
+          {
+            "type": "perceive",
+            "radius": 4,
+            "keep": 1,
+            "interval": 0.25
+          }
+        ],
         "children": [
           {
             "id": "greet",
             "type": "sequence",
-            "decorators": [{ "type": "has_target", "invert": false, "abort": "lower" }, { "type": "cooldown", "seconds": 6 }],
+            "decorators": [
+              {
+                "type": "has_target",
+                "invert": false,
+                "abort": "lower"
+              },
+              {
+                "type": "cooldown",
+                "seconds": 6
+              }
+            ],
             "children": [
-              { "id": "turn", "type": "face", "point": "target" },
-              { "id": "wave", "type": "play_animation", "clip": "wave", "seconds": 1.2, "loop": false },
-              { "id": "hello", "type": "say", "lines": ["Hello!", "Nice day, isn't it?"], "seconds": 2 }
+              {
+                "id": "turn",
+                "type": "face",
+                "point": "target"
+              },
+              {
+                "id": "wave",
+                "type": "play_animation",
+                "clip": "wave",
+                "seconds": 1.2,
+                "loop": false
+              },
+              {
+                "id": "hello",
+                "type": "say",
+                "lines": [
+                  "Hello!",
+                  "Nice day, isn't it?"
+                ],
+                "seconds": 2
+              }
             ]
           },
           {
             "id": "pastime",
             "type": "random",
             "children": [
-              { "id": "stroll", "type": "wander", "radius": 6, "speed": 1.2, "clip": "walk", "weight": 3 },
+              {
+                "id": "stroll",
+                "type": "wander",
+                "radius": 6,
+                "speed": 1.2,
+                "clip": "walk",
+                "weight": 3
+              },
               {
                 "id": "rest",
                 "type": "sequence",
                 "weight": 1,
                 "children": [
-                  { "id": "to_bench", "type": "move_to", "point": "bench", "stop": 0, "speed": 1.2, "clip": "walk" },
-                  { "id": "sit", "type": "play_animation", "clip": "sit", "seconds": 4, "loop": true }
+                  {
+                    "id": "to_bench",
+                    "type": "move_to",
+                    "point": "bench",
+                    "stop": 0,
+                    "speed": 1.2,
+                    "clip": "walk"
+                  },
+                  {
+                    "id": "sit",
+                    "type": "play_animation",
+                    "clip": "sit",
+                    "seconds": 4,
+                    "loop": true
+                  }
                 ]
               },
-              { "id": "mumble", "type": "say", "lines": ["Hmm...", "Where did I put my keys?"], "seconds": 2, "weight": 1 }
+              {
+                "id": "chat_walk",
+                "type": "parallel",
+                "finish": "immediate",
+                "weight": 1,
+                "children": [
+                  {
+                    "id": "chat_stroll",
+                    "type": "wander",
+                    "radius": 6,
+                    "speed": 1,
+                    "clip": "walk"
+                  },
+                  {
+                    "id": "chat",
+                    "type": "say",
+                    "lines": [
+                      "Hmm...",
+                      "Where did I put my keys?"
+                    ],
+                    "seconds": 2
+                  }
+                ]
+              }
             ]
           }
         ]
