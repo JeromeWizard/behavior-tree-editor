@@ -1,0 +1,57 @@
+{
+  "name": "game-npc-ai",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Behavior trees for video game NPCs, in the spirit of Unreal Engine: a dependency-free runtime, a Three.js adapter and a visual editor as a Web Component.",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./three": {
+      "types": "./dist/three.d.ts",
+      "import": "./dist/three.js"
+    },
+    "./editor": {
+      "types": "./dist/editor.d.ts",
+      "import": "./dist/editor.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "sideEffects": [
+    "./dist/editor.js"
+  ],
+  "keywords": [
+    "behavior tree",
+    "npc",
+    "ai",
+    "game",
+    "threejs",
+    "web component"
+  ],
+  "scripts": {
+    "dev": "vite",
+    "build": "tsup",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json"
+  },
+  "peerDependencies": {
+    "three": ">=0.150.0"
+  },
+  "peerDependenciesMeta": {
+    "three": {
+      "optional": true
+    }
+  },
+  "devDependencies": {
+    "@types/three": "^0.187.0",
+    "three": "^0.188.0",
+    "tsup": "^9.0.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  }
+}
