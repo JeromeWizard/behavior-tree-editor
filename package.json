@@ -1,6 +1,6 @@
 {
   "name": "behavior-tree-editor",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Behavior trees for video game NPCs, in the spirit of Unreal Engine: a dependency-free runtime, a Three.js adapter and a visual editor as a Web Component.",
   "license": "MIT",
   "type": "module",
@@ -35,9 +35,9 @@
   ],
   "scripts": {
     "dev": "vite",
-    "build": "tsup",
+    "build": "tsup && vite build -c vite.editor.config.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.core.json",
     "prepublishOnly": "npm run typecheck && npm test && npm run build"
   },
   "peerDependencies": {
@@ -50,11 +50,15 @@
   },
   "devDependencies": {
     "@types/three": "^0.187.0",
+    "@vitejs/plugin-vue": "^6.1.2",
+    "tailwindcss": "^3.4.19",
     "three": "^0.188.0",
     "tsup": "^9.0.0",
     "typescript": "^6.0.3",
     "vite": "^8.4.5",
-    "vitest": "^5.1.2"
+    "vitest": "^5.1.2",
+    "vue": "^3.5.48",
+    "vue-tsc": "^3.4.4"
   },
   "repository": {
     "type": "git",

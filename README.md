@@ -244,37 +244,68 @@ new NpcBrain({ ...options, route: (from, to) => navmesh.findPath(from, to) })
 
 ## Editor
 
+A dark editor in the style of the Unreal Engine 5 behavior tree editor: a Blackboard panel, the tree graph, a Details panel, and an NPCs tab to assign trees and place points on a map. It is built with Vue and shipped as a Web Component (`defineCustomElement`): Vue and the styles are bundled in `behavior-tree-editor/editor`, the styles live in the shadow root, and the host page needs no framework.
+
 ```html
 <script type="module">
   import 'behavior-tree-editor/editor'
 </script>
-<npc-tree-editor style="height: 600px"></npc-tree-editor>
+<npc-tree-editor style="height: 680px"></npc-tree-editor>
 ```
 
 ```ts
 const editor = document.querySelector('npc-tree-editor')!
-editor.registry = registry          // optional, the built-in nodes by default
-editor.value = file                 // the behavior file to edit
+editor.registry = registry
+editor.value = file
+editor.npcs = [{ id: 'guard', position: [0, 0, 0], tree: 'guard', points: { post_a: [4, 0, 2] }, color: '#3b6fd6' }]
+editor.map = { image: '/map.png', bounds: [-50, -50, 50, 50], marks: [{ x: 8, z: 6, label: 'bench' }] }
+
 editor.addEventListener('npc-change', (e) => {
   const { value, valid, error } = e.detail
   if (valid) save(value)
 })
+editor.addEventListener('npc-save', (e) => saveToDisk(e.detail.value))
+editor.addEventListener('npcs-change', (e) => applyAssignments(e.detail.npcs))
 editor.addEventListener('tree-change', (e) => console.log('open tree', e.detail.key))
-setInterval(() => (editor.debug = brainOfOpenTree.debug()), 250)
+
+setInterval(() => {
+  const now = performance.now()
+  editor.debug = { guard: { now, ...brain.debug(), clip: brain.state(now).clip, say: brain.state(now).say } }
+}, 250)
 ```
+
+Properties:
+
+| Property | Meaning |
+|---|---|
+| `registry` | node types; the built-in nodes by default |
+| `value` | the behavior file |
+| `tree` | the open tree key |
+| `npcs` | NPCs to assign: `id`, `position`, optional `group`, `color`, `tree` and `points` |
+| `map` | optional map for the NPCs tab: `image` drawn over `bounds` (`[minX, minZ, maxX, maxZ]`) and `marks`; a plain grid without it |
+| `debug` | live debug, by NPC id: `NpcDebug` plus `now`, `clip` and `say` |
+
+Events, typed in `HTMLElementEventMap` once you import `behavior-tree-editor/editor`:
+
+| Event | Detail |
+|---|---|
+| `npc-change` | `{ value, valid, error }` after every edit |
+| `npc-save` | `{ value }` on the Save button or Ctrl+S |
+| `npcs-change` | `{ npcs }` after an assignment or a point move |
+| `tree-change` | `{ key }` when another tree opens |
 
 - Cards drag freely; Shift drags a card with its children. Children run left to right, in the order of their x.
 - The bottom pin of a composite, dragged onto a node, makes it a child; dragged into the void, it opens the palette there. The top pin of a node, dragged onto a composite, moves the node under it.
-- Space or right-click open the palette with search. Delete removes. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) undo and redo.
-- Ctrl+C, Ctrl+X and Ctrl+V copy, cut and paste a node with its branch: under the selected composite, or after the selected task, with new ids. The clipboard works across the trees of the file. Ctrl+D (or Duplicate in the Details panel) puts a copy right after the node.
-- ▾ on a composite folds its branch, ▸ unfolds it. Folding is not saved in the file.
-- The Details panel edits the selected node, its decorators and services. The left panel edits trees, points and blackboard keys.
-- The status bar shows the first validation error; the faulty card turns red. A file set through `editor.value` is shown even when it is invalid, so the user can fix it; its text is escaped.
-- `editor.debug = brain.debug()`: running nodes glow green, the last result of each node shows ✓ or ✗ for 2.5 s, blackboard values show live.
+- Space, Tab or right-click open the palette with search. Delete removes. Ctrl+Z and Ctrl+Shift+Z (or Ctrl+Y) undo and redo.
+- Ctrl+C, Ctrl+X, Ctrl+V and Ctrl+D copy, cut, paste and duplicate a node with its branch, with new ids.
+- A composite folds to one card. Folding is not saved in the file.
+- A card the validator would refuse turns red; hover its ! for the reason.
+- Live debug: pick an NPC in the Blackboard panel. Running nodes glow green, the last result of each node shows ✓ or ✗ for 2.5 s, blackboard values, target and clip are listed.
+- Keyboard shortcuts work while the focus is inside the editor.
 
-**Saving** is yours: the editor emits `npc-change` with the whole file. Both events are typed in `HTMLElementEventMap` once you import `behavior-tree-editor/editor`. Write it to a file, `localStorage` or your server. The example saves to `localStorage` and offers a download.
+**Fonts.** The editor uses Barlow, Barlow Condensed and JetBrains Mono (OFL). Fonts cannot be declared inside a shadow root, so load them in the page (the example does, from `example/public/fonts`); system fonts are used otherwise.
 
-Theme it with CSS variables on the element: `--npc-bg`, `--npc-panel`, `--npc-line`, `--npc-card`, `--npc-text`, `--npc-accent`, `--npc-active`, `--npc-bad`.
+**Saving** is yours: write the file from `npc-save` or `npc-change` to disk, `localStorage` or your server. The example saves to `localStorage` and offers a download.
 
 ## Running on a server
 

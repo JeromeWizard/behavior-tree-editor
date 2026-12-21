@@ -77,17 +77,20 @@ describe('runtime semantics', () => {
 })
 
 describe('editor edits', async () => {
-  const { attach, createNode, renameAll } = await import('../src/editor/edit.ts')
+  const { addChild, createNode, pasteNode } = await import('../src/editor/vue/treeEdit.ts')
   const { builtins } = await import('../src/index.ts')
-  const scope = { points: [], keys: [] }
+  const tree = { name: 'T', points: [], keys: [], root: { id: 'root', type: 'selector', decorators: [] } }
 
   test('a Simple Parallel takes no third child and a pasted branch gets new ids', () => {
-    const root = createNode(builtins, 'parallel', null, scope)
+    const root = createNode(builtins, tree, 'parallel', 'parallel_1')
     expect(root.children!.map((c) => c.id)).toEqual(['wait_1', 'wait_2'])
-    const max = (type: string) => builtins.composites[type]?.maxChildren ?? 16
-    expect(attach(root, createNode(builtins, 'wait', root, scope), root.id, undefined, max)).toMatch(/at most 2/)
-    const copy = structuredClone(root)
-    renameAll(copy, root)
-    expect([copy.id, ...copy.children!.map((c) => c.id)]).toEqual(['parallel_2', 'wait_3', 'wait_4'])
+    const withParallel = { ...tree, root }
+    expect(pasteNode(builtins, withParallel, root.id, createNode(builtins, withParallel, 'wait', 'extra'))).toEqual({ error: 'parallel_1 already has 2 children.' })
+    const host = { ...tree, root: createNode(builtins, tree, 'selector', 'root') }
+    const pasted = pasteNode(builtins, host, 'root', root)
+    if ('error' in pasted) throw new Error(pasted.error)
+    const copy = pasted.tree.root.children!.at(-1)!
+    expect([copy.id, ...copy.children!.map((c) => c.id)]).toEqual(['parallel_1', 'wait_2', 'wait_3'])
+    expect(addChild(builtins, host, 'root', 'parallel').tree.root.children!.at(-1)!.children!.map((c) => c.id)).toEqual(['wait_2', 'wait_3'])
   })
 })

@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { NpcBrain, parseBehaviorFile, type BehaviorFile, type Target, type Vec3 } from '../src/index.ts'
 import { NpcView } from '../src/three/index.ts'
-import '../src/editor/index.ts'
+import { type DebugEntry, type EditorNpc } from '../src/editor/index.ts'
 import defaultTrees from './trees.json'
 
 const STORAGE_KEY = 'behavior-tree-editor-example'
@@ -22,6 +22,7 @@ const npcs: Npc[] = [
   { name: 'stroller', tree: 'stroller', home: [5, 0, 2], points: { bench: [8, 0, 6] }, color: 0x2f9e6e },
 ]
 
+document.body.classList.toggle('editor-only', location.hash === '#editor')
 const host = document.querySelector<HTMLDivElement>('#scene')!
 const renderer = new THREE.WebGLRenderer({ antialias: true })
 host.append(renderer.domElement)
@@ -124,6 +125,20 @@ let file = load()
 editor.value = file
 build(file)
 
+const hex = (color: number) => `#${color.toString(16).padStart(6, '0')}`
+editor.npcs = npcs.map((n): EditorNpc => ({ id: n.name, position: n.home, color: hex(n.color), tree: n.tree, points: n.points }))
+editor.map = { marks: [{ x: 8, z: 6.6, label: 'bench', color: '#8b5a2b' }] }
+
+editor.addEventListener('npcs-change', (e) => {
+  for (const edited of e.detail.npcs) {
+    const npc = npcs.find((n) => n.name === edited.id)
+    if (!npc || !edited.tree) continue
+    npc.tree = edited.tree
+    npc.points = edited.points ?? {}
+  }
+  build(file)
+})
+
 editor.addEventListener('npc-change', (e) => {
   const { value, valid } = e.detail
   if (!valid) return
@@ -152,7 +167,13 @@ document.querySelector('#reset')!.addEventListener('click', () => {
 })
 
 setInterval(() => {
-  editor.debug = npcs.find((n) => n.tree === editor.tree)?.brain?.debug() ?? null
+  const now = performance.now()
+  editor.debug = Object.fromEntries(
+    npcs.map((n): [string, DebugEntry] => {
+      const state = n.brain!.state(now)
+      return [n.name, { now, ...n.brain!.debug(), clip: state.clip, say: state.say }]
+    }),
+  )
 }, 250)
 
 const raycaster = new THREE.Raycaster()

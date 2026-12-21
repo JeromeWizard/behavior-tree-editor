@@ -13,5 +13,5 @@
     "resolveJsonModule": true,
     "types": []
   },
-  "include": ["src", "test", "example", "*.config.ts"]
+  "include": ["src", "src/**/*.vue", "test", "example", "*.config.ts", "vite.shared.ts"]
 }
