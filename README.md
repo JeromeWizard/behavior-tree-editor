@@ -264,7 +264,7 @@ const registry = createRegistry({
 
 Observer aborts of type `lower` only work under a `selector`.
 
-Field kinds: `number` (`min`, `max`, `integer`), `choice` (`options`), `bool`, `text` (`maxLength`), `lines`, `point`, `points`, `key` (a blackboard key, optionally of some `types`), `value` (typed by the `key` field before it), `tree`. Add `validate(params, scope)` to check fields together; return an error message or `null`.
+Field kinds: `number` (`min`, `max`, `integer`), `choice` (`options`), `bool`, `text` (`maxLength`), `clip` (an animation of the character), `lines`, `point`, `points`, `key` (a blackboard key, optionally of some `types`), `value` (typed by the `key` field before it), `tree`. Add `validate(params, scope)` to check fields together; return an error message or `null`.
 
 A task:
 
