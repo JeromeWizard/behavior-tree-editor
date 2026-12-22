@@ -1,0 +1,36 @@
+{
+  "version": 1,
+  "characters": [
+    {
+      "id": "robot",
+      "files": [
+        {
+          "url": "robot/model.glb",
+          "clips": [
+            "idle",
+            "walk",
+            "run"
+          ]
+        },
+        {
+          "url": "robot/look.glb",
+          "clips": [
+            "look"
+          ]
+        },
+        {
+          "url": "robot/sit.glb",
+          "clips": [
+            "sit"
+          ]
+        },
+        {
+          "url": "robot/wave.glb",
+          "clips": [
+            "wave"
+          ]
+        }
+      ]
+    }
+  ]
+}

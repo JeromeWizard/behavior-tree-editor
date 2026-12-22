@@ -2,7 +2,7 @@ import { defineCondition, defineService, defineTask, type Field, type Registry, 
 import type { BbValue, Status, Vec3 } from './types.ts'
 
 const speed = (value: number): Field => ({ kind: 'number', min: 0.1, max: 30, default: value, label: 'Speed (m/s)' })
-const clip = (value: string): Field => ({ kind: 'text', maxLength: 40, default: value, label: 'Clip' })
+const clip = (value: string): Field => ({ kind: 'clip', default: value, label: 'Clip' })
 const point = (value: string): Field => ({ kind: 'point', default: value, label: 'Point' })
 const MOVEMENT = 'Movement'
 const ACTION = 'Action'

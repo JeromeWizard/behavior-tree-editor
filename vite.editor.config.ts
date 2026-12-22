@@ -8,5 +8,6 @@ export default defineConfig({
     outDir: 'dist',
     emptyOutDir: false,
     lib: { entry: 'src/editor/index.ts', formats: ['es'], fileName: () => 'editor.js' },
+    rollupOptions: { external: /^three($|\/)/, output: { chunkFileNames: 'editor-[name].js' } },
   },
 })

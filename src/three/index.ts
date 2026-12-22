@@ -1,6 +1,9 @@
 import { LoopOnce, LoopRepeat, type AnimationAction, type AnimationClip, type AnimationMixer, type Object3D } from 'three'
 import type { NpcState } from '../core/brain.ts'
 
+export { cubeCharacter, loadCharacter, type CharacterModel, type ModelLoader } from './character.ts'
+export { clipsOf, guessIdle, loadCharacters, type Character, type CharacterFile } from '../characters.ts'
+
 export interface NpcViewOptions {
   mixer?: AnimationMixer
   clips?: readonly AnimationClip[]

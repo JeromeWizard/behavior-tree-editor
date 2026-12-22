@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, shallowRef, toRef, useHost, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, shallowRef, toRef, useHost, watch } from 'vue'
 import UiIcon from './UiIcon.vue'
 import EditorSearchSelect from './EditorSearchSelect.vue'
 import NpcTreeGraph from './NpcTreeGraph.vue'
@@ -7,6 +7,9 @@ import NpcNodeDetails from './NpcNodeDetails.vue'
 import NpcAssignments, { type EditorMap } from './NpcAssignments.vue'
 import { useBehaviorEditor, type EditorNpc, type Selection } from './useBehaviorEditor.ts'
 import { debugView, type DebugEntry } from './liveDebug.ts'
+import { npcClips } from './clips.ts'
+import { clipsOf, CUBE_CLIPS, loadCharacters, type Character } from '../../characters.ts'
+import type { ModelLoader } from '../../three/index.ts'
 import { builtins } from '../../core/builtins.ts'
 import { defaultValue, type Registry } from '../../core/registry.ts'
 import { BUILT_IN_POINTS, isComposite, type BbValue, type BehaviorFile, type BehaviorTree, type BtNode, type KeyType } from '../../core/types.ts'
@@ -35,13 +38,16 @@ const props = withDefaults(
     npcs?: EditorNpc[]
     map?: EditorMap | null
     debug?: Record<string, DebugEntry> | null
+    assets?: string
+    loader?: ModelLoader
   }>(),
-  { registry: () => builtins, value: () => ({ version: 1, trees: {} }), tree: '', npcs: () => [], map: null, debug: null },
+  { registry: () => builtins, value: () => ({ version: 1, trees: {} }), tree: '', npcs: () => [], map: null, debug: null, assets: '' },
 )
 
 const host = useHost() as (HTMLElement & Record<string, unknown>) | null
 const registry = toRef(props, 'registry')
 const editor = useBehaviorEditor(registry, (state, reason) => {
+  leaving = false
   if (reason === 'file') {
     if (host) host.value = state.file
     dispatch('npc-change', { value: structuredClone(state.file), valid: editor.validation.value === null, error: fileError(state.file) })
@@ -51,6 +57,11 @@ const editor = useBehaviorEditor(registry, (state, reason) => {
   }
 })
 const { tree, treeKey, selection, status } = editor
+const characters = shallowRef<Character[]>([])
+const charactersError = ref('')
+const leaveDialog = ref<HTMLDialogElement | null>(null)
+let leaving = false
+let pendingLeave: { answer: Promise<boolean>; resolve: (leave: boolean) => void } | null = null
 const tab = ref<'tree' | 'npcs'>('tree')
 const creating = ref(false)
 const newKey = ref('')
@@ -63,6 +74,78 @@ const keyError = ref<string | null>(null)
 const graph = ref<InstanceType<typeof NpcTreeGraph> | null>(null)
 const clipboard = shallowRef<BtNode | null>(null)
 const liveId = ref('')
+
+const clipOptions = computed(() => {
+  if (!props.assets || charactersError.value) return null
+  const clips = treeUsers.value.length ? treeUsers.value.flatMap((n) => npcClips(n, characters.value)) : [...CUBE_CLIPS, ...characters.value.flatMap(clipsOf)]
+  return [...new Set(clips)]
+})
+
+async function refreshCharacters(): Promise<void> {
+  const folder = props.assets
+  if (!folder) {
+    characters.value = []
+    charactersError.value = ''
+    return
+  }
+  try {
+    const next = await loadCharacters(folder)
+    if (folder !== props.assets) return
+    charactersError.value = ''
+    if (JSON.stringify(next) !== JSON.stringify(characters.value)) characters.value = next
+  } catch (error) {
+    if (folder === props.assets) charactersError.value = error instanceof Error ? error.message : String(error)
+  }
+}
+
+watch(() => props.assets, refreshCharacters, { immediate: true })
+
+function confirmLeave(): Promise<boolean> {
+  if (!editor.dirty.value) return Promise.resolve(true)
+  if (!pendingLeave) {
+    let resolve!: (leave: boolean) => void
+    const answer = new Promise<boolean>((r) => (resolve = r))
+    pendingLeave = { answer, resolve }
+    leaveDialog.value?.showModal()
+  }
+  return pendingLeave.answer
+}
+
+function answerLeave(choice: 'save' | 'quit' | 'stay'): void {
+  if (choice === 'save') save()
+  leaving = choice === 'quit' || (choice === 'save' && !editor.dirty.value)
+  const pending = pendingLeave
+  pendingLeave = null
+  leaveDialog.value?.close()
+  pending?.resolve(leaving)
+}
+
+function onBeforeUnload(event: BeforeUnloadEvent): void {
+  if (editor.dirty.value && !leaving) event.preventDefault()
+}
+
+async function onPageClick(event: MouseEvent): Promise<void> {
+  if (!editor.dirty.value || leaving || event.defaultPrevented || event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+  const link = event.composedPath().find((e): e is HTMLAnchorElement => e instanceof HTMLAnchorElement && e.href !== '')
+  if (!link || (link.target && link.target !== '_self') || link.hasAttribute('download') || !link.protocol.startsWith('http')) return
+  if (link.hash && link.href.split('#')[0] === location.href.split('#')[0]) return
+  event.preventDefault()
+  event.stopImmediatePropagation()
+  if (await confirmLeave()) link.click()
+}
+
+onMounted(() => {
+  window.addEventListener('beforeunload', onBeforeUnload)
+  window.addEventListener('focus', refreshCharacters)
+  document.addEventListener('click', onPageClick, true)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('beforeunload', onBeforeUnload)
+  window.removeEventListener('focus', refreshCharacters)
+  document.removeEventListener('click', onPageClick, true)
+  pendingLeave?.resolve(true)
+})
+defineExpose({ confirmLeave })
 
 function fileError(file: BehaviorFile): BehaviorFileError | null {
   try {
@@ -190,7 +273,7 @@ function save(): void {
   }
   editor.markSaved()
   status.value = { kind: 'ok', text: 'Saved.' }
-  dispatch('npc-save', { value: structuredClone(editor.file.value) })
+  dispatch('npc-save', { value: structuredClone(editor.file.value), npcs: structuredClone(editor.npcs.value) })
 }
 
 function nameProblem(key: string, except?: string): string | null {
@@ -496,7 +579,7 @@ function onKeyDown(event: KeyboardEvent): void {
           />
         </div>
 
-        <NpcNodeDetails v-if="tree" class="w-80 shrink-0" :registry="registry" :tree="tree" :selection="selection" :subtrees="subtreeKeys" @update="setTree" @select="select" />
+        <NpcNodeDetails v-if="tree" class="w-80 shrink-0" :registry="registry" :tree="tree" :selection="selection" :subtrees="subtreeKeys" :clips="clipOptions" @update="setTree" @select="select" />
       </div>
 
       <div v-else class="flex min-h-0 flex-1 p-2">
@@ -504,11 +587,26 @@ function onKeyDown(event: KeyboardEvent): void {
           :npcs="editor.npcs.value"
           :file="editor.file.value"
           :map="map"
+          :registry="registry"
+          :characters="characters"
+          :characters-error="charactersError"
+          :assets="assets"
+          :loader="loader"
+          @character="editor.setCharacter"
           @assign="editor.assign"
           @place-point="editor.placePoint"
           @open-tree="openTree"
         />
       </div>
     </div>
+    <dialog ref="leaveDialog" class="cc-panel-flat m-auto w-[420px] max-w-[90vw] p-5 text-fog backdrop:bg-black/60" aria-labelledby="leave-title" @cancel.prevent="answerLeave('stay')" @keydown.stop>
+      <h2 id="leave-title" class="cc-display m-0 text-lg text-sun">You have unsaved changes</h2>
+      <p class="m-0 mt-2 text-sm text-mist">Leave now and they are lost.</p>
+      <div class="mt-4 flex flex-wrap justify-end gap-2">
+        <button type="button" class="cc-btn cc-btn-sm cc-btn-ghost mr-auto" @click="answerLeave('stay')">Cancel</button>
+        <button type="button" class="cc-btn cc-btn-sm cc-btn-ghost text-red-400" @click="answerLeave('quit')">Quit</button>
+        <button type="button" class="cc-btn cc-btn-sm cc-btn-sun" autofocus @click="answerLeave('save')">Save</button>
+      </div>
+    </dialog>
   </div>
 </template>

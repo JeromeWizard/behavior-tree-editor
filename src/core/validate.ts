@@ -2,7 +2,7 @@ import { builtins } from './builtins.ts'
 import { decoratorFields, serviceFields, type Field, type Fields, type Registry, type TreeScope } from './registry.ts'
 import { BUILT_IN_POINTS, isComposite, type BbValue, type BehaviorFile, type BehaviorTree, type BlackboardKey, type BtNode, type Decorator, type KeyType, type Service } from './types.ts'
 
-export const LIMITS = { trees: 100, points: 32, keys: 32, nodes: 500, inlinedNodes: 2000, depth: 16, children: 16, decorators: 8, services: 4, name: 60, text: 200, number: 1_000_000_000, subtreeDepth: 4, pos: 1_000_000 }
+export const LIMITS = { trees: 100, points: 32, keys: 32, nodes: 500, inlinedNodes: 2000, depth: 16, children: 16, decorators: 8, services: 4, name: 60, text: 200, clip: 100, number: 1_000_000_000, subtreeDepth: 4, pos: 1_000_000 }
 export const SUBTREE_SEPARATOR = '/'
 const KEY = /^[a-z0-9_]+$/
 const KEY_TYPES: readonly string[] = ['number', 'bool', 'text']
@@ -85,6 +85,9 @@ function fieldAt(field: Field, value: unknown, path: string, scope: TreeScope, k
       return value
     case 'text':
       if (typeof value !== 'string' || value.length > field.maxLength) fail(path, `expected a text of at most ${field.maxLength} characters`)
+      return value
+    case 'clip':
+      if (typeof value !== 'string' || value.length > LIMITS.clip) fail(path, `expected a clip name of at most ${LIMITS.clip} characters`)
       return value
     case 'lines':
       return arrayAt(value, path, field.maxLines, 1).map((line, i) => {

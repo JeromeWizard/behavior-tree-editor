@@ -1,7 +1,7 @@
 import { computed, ref, shallowRef, type Ref } from 'vue'
 import type { Registry } from '../../core/registry.ts'
 import { parseBehaviorFile } from '../../core/validate.ts'
-import type { BehaviorFile, BehaviorTree, Vec3 } from '../../core/types.ts'
+import type { BehaviorFile, BehaviorTree, BtNode, Vec3 } from '../../core/types.ts'
 import { KEY_PATTERN, MAX_NAME, MAX_TREES } from './spec.ts'
 import { createNode } from './treeEdit.ts'
 
@@ -16,6 +16,8 @@ export interface EditorNpc {
   color?: string
   tree?: string
   points?: Record<string, Vec3>
+  character?: string
+  idleClip?: string
 }
 
 interface State {
@@ -25,9 +27,23 @@ interface State {
 
 const EMPTY: BehaviorFile = { version: 1, trees: {} }
 
+function withoutProxies<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T
+}
+
+function completeNode(node: BtNode): BtNode {
+  const complete = { ...node, decorators: node.decorators ?? [] }
+  return node.children ? { ...complete, services: node.services ?? [], children: node.children.map(completeNode) } : complete
+}
+
+function completeFile(file: BehaviorFile): BehaviorFile {
+  return { ...file, trees: Object.fromEntries(Object.entries(file.trees).map(([key, t]) => [key, { ...t, points: t.points ?? [], keys: t.keys ?? [], root: completeNode(t.root) }])) }
+}
+
 export function useBehaviorEditor(registry: Ref<Registry>, onChange: (state: State, reason: 'file' | 'npcs') => void) {
   const state = shallowRef<State>({ file: EMPTY, npcs: [] })
   const saved = ref(JSON.stringify(EMPTY))
+  const savedNpcs = ref('[]')
   const treeKey = ref('')
   const selection = ref<Selection>(null)
   const status = ref<{ kind: 'ok' | 'error'; text: string } | null>(null)
@@ -37,7 +53,7 @@ export function useBehaviorEditor(registry: Ref<Registry>, onChange: (state: Sta
 
   const file = computed(() => state.value.file)
   const npcs = computed(() => state.value.npcs)
-  const dirty = computed(() => JSON.stringify(file.value) !== saved.value)
+  const dirty = computed(() => JSON.stringify(file.value) !== saved.value || JSON.stringify(npcs.value) !== savedNpcs.value)
   const tree = computed<BehaviorTree | null>(() => (Object.hasOwn(file.value.trees, treeKey.value) ? file.value.trees[treeKey.value]! : null))
   const treeKeys = computed(() => Object.keys(file.value.trees).sort())
   const validation = computed(() => {
@@ -51,26 +67,29 @@ export function useBehaviorEditor(registry: Ref<Registry>, onChange: (state: Sta
   const canUndo = computed(() => historySize.value >= 0 && undoStack.length > 0)
   const canRedo = computed(() => historySize.value >= 0 && redoStack.length > 0)
 
+  function replace(next: State): void {
+    const before = state.value
+    state.value = next
+    historySize.value++
+    if (next.file !== before.file) onChange(next, 'file')
+    if (next.npcs !== before.npcs) onChange(next, 'npcs')
+  }
+
   function commit(next: State): void {
     undoStack.push(state.value)
     if (undoStack.length > HISTORY_LIMIT) undoStack.shift()
     redoStack.length = 0
-    const reason = next.file !== state.value.file ? 'file' : 'npcs'
-    state.value = next
-    historySize.value++
-    onChange(next, reason)
+    const { file, npcs } = state.value
+    replace({ file: next.file === file ? file : withoutProxies(next.file), npcs: next.npcs === npcs ? npcs : withoutProxies(next.npcs) })
   }
 
   function step(from: State[], to: State[]): void {
     const previous = from.pop()
     if (!previous) return
     to.push(state.value)
-    const reason = previous.file !== state.value.file ? 'file' : 'npcs'
-    state.value = previous
+    replace(previous)
     if (!tree.value) treeKey.value = treeKeys.value[0] ?? ''
     selection.value = null
-    historySize.value++
-    onChange(previous, reason)
   }
 
   const undo = () => step(undoStack, redoStack)
@@ -84,7 +103,9 @@ export function useBehaviorEditor(registry: Ref<Registry>, onChange: (state: Sta
     setFile({ ...file.value, trees: { ...file.value.trees, [treeKey.value]: next } })
   }
 
-  function load(next: BehaviorFile): void {
+  function load(source: BehaviorFile): void {
+    const next = completeFile(source)
+    if (historySize.value > 0 && JSON.stringify(next) === JSON.stringify(file.value)) return
     state.value = { ...state.value, file: next }
     saved.value = JSON.stringify(next)
     undoStack.length = 0
@@ -95,11 +116,14 @@ export function useBehaviorEditor(registry: Ref<Registry>, onChange: (state: Sta
   }
 
   function loadNpcs(next: EditorNpc[]): void {
+    if (JSON.stringify(next) === JSON.stringify(npcs.value)) return
     state.value = { ...state.value, npcs: next }
+    savedNpcs.value = JSON.stringify(next)
   }
 
   function markSaved(): void {
     saved.value = JSON.stringify(file.value)
+    savedNpcs.value = JSON.stringify(npcs.value)
   }
 
   function freeKey(base: string): string {
@@ -150,6 +174,10 @@ export function useBehaviorEditor(registry: Ref<Registry>, onChange: (state: Sta
     })
   }
 
+  function setCharacter(npcId: string, character: string | undefined, idleClip: string | undefined): void {
+    commit({ ...state.value, npcs: npcs.value.map((n) => (n.id === npcId ? { ...n, character, idleClip } : n)) })
+  }
+
   function placePoint(npcId: string, point: string, at: Vec3): void {
     commit({ ...state.value, npcs: npcs.value.map((n) => (n.id === npcId ? { ...n, points: { ...n.points, [point]: at } } : n)) })
   }
@@ -191,6 +219,7 @@ export function useBehaviorEditor(registry: Ref<Registry>, onChange: (state: Sta
     duplicateTree,
     deleteTree,
     assign,
+    setCharacter,
     placePoint,
     syncPoints,
   }

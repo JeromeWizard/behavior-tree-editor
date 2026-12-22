@@ -1,6 +1,12 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import EditorSearchSelect from './EditorSearchSelect.vue'
+import CubeAvatar from './CubeAvatar.vue'
+import NpcCharacter from './NpcCharacter.vue'
+import { usedClips } from './clips.ts'
+import { guessIdle, clipsOf, type Character } from '../../characters.ts'
+import type { Registry } from '../../core/registry.ts'
+import type { ModelLoader } from '../../three/index.ts'
 import type { BehaviorFile, Vec3 } from '../../core/types.ts'
 import { areaRadii } from './treeEdit.ts'
 import type { EditorNpc } from './useBehaviorEditor.ts'
@@ -11,11 +17,12 @@ export interface EditorMap {
   marks?: Array<{ x: number; z: number; label?: string; color?: string }>
 }
 
-const props = defineProps<{ npcs: EditorNpc[]; file: BehaviorFile; map: EditorMap | null }>()
+const props = defineProps<{ registry: Registry; npcs: EditorNpc[]; file: BehaviorFile; map: EditorMap | null; characters: Character[]; charactersError: string; assets: string; loader?: ModelLoader }>()
 const emit = defineEmits<{
   assign: [npc: string, tree: string]
   placePoint: [npc: string, point: string, at: Vec3]
   openTree: [key: string]
+  character: [npc: string, character: string | undefined, idleClip: string | undefined]
 }>()
 
 const SPANS = [20, 40, 60] as const
@@ -53,6 +60,14 @@ watch(points, (list) => {
   if (!list.some(([k]) => k === activePoint.value)) activePoint.value = list[0]?.[0] ?? ''
 })
 
+const needed = computed(() => (assignment.value ? usedClips(props.registry, props.file.trees, assignment.value.tree) : []))
+
+function pickCharacter(id: string): void {
+  if (!npc.value) return
+  const character = props.characters.find((c) => c.id === id)
+  emit('character', npc.value.id, character?.id, character ? guessIdle(clipsOf(character)) : undefined)
+}
+
 function select(npcId: string): void {
   picked.value = npcId
 }
@@ -82,7 +97,7 @@ function onMapClick(event: MouseEvent): void {
             :class="['flex items-center gap-2 rounded-xl px-2 py-1.5', picked === n.id ? 'bg-sun/15 ring-2 ring-sun/60' : 'bg-ink-950/40']"
           >
             <button type="button" class="flex min-w-0 flex-1 items-center gap-2 text-left" @click="select(n.id)">
-              <span class="h-4 w-4 shrink-0 rounded-full border border-ink-950" :style="{ background: n.color ?? '#c8946a' }" />
+              <CubeAvatar :color="n.color ?? '#c8946a'" />
               <span class="truncate font-mono text-sm font-bold">{{ n.id }}</span>
             </button>
             <EditorSearchSelect
@@ -111,8 +126,9 @@ function onMapClick(event: MouseEvent): void {
         </template>
       </header>
       <p v-if="!npc" class="m-0 p-3 text-xs text-mist">Pick an NPC on the left.</p>
-      <p v-else-if="!assignment" class="m-0 p-3 text-xs text-mist">This NPC stands still. Give it a tree to place its points.</p>
       <div v-else class="flex min-h-0 flex-1 gap-2 p-2">
+        <p v-if="!assignment" class="m-0 flex-1 p-1 text-xs text-mist">This NPC stands still. Give it a tree to place its points.</p>
+        <template v-else>
         <div class="flex w-44 shrink-0 flex-col gap-1">
           <p v-if="points.length === 0" class="m-0 text-xs text-mist">The tree "{{ tree?.name }}" uses no point of its own: only home and target.</p>
           <button
@@ -163,6 +179,17 @@ function onMapClick(event: MouseEvent): void {
             </g>
           </svg>
         </div>
+        </template>
+        <NpcCharacter
+          :npc="npc"
+          :characters="characters"
+          :characters-error="charactersError"
+          :assets="assets"
+          :needed="needed"
+          :loader="loader"
+          @character="pickCharacter"
+          @idle="(clip: string) => emit('character', npc!.id, npc!.character, clip)"
+        />
       </div>
     </section>
   </div>

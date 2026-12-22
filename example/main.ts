@@ -1,10 +1,11 @@
 import * as THREE from 'three'
 import { NpcBrain, parseBehaviorFile, type BehaviorFile, type Target, type Vec3 } from '../src/index.ts'
-import { NpcView } from '../src/three/index.ts'
+import { cubeCharacter, loadCharacter, loadCharacters, NpcView } from '../src/three/index.ts'
 import { type DebugEntry, type EditorNpc } from '../src/editor/index.ts'
 import defaultTrees from './trees.json'
 
 const STORAGE_KEY = 'behavior-tree-editor-example'
+const ASSETS = '/behavior-tree-editor/'
 
 interface Npc {
   name: string
@@ -12,6 +13,8 @@ interface Npc {
   home: Vec3
   points: Record<string, Vec3>
   color: number
+  character?: string
+  idleClip?: string
   brain?: NpcBrain
   view?: NpcView
   bubble?: HTMLDivElement
@@ -19,7 +22,7 @@ interface Npc {
 
 const npcs: Npc[] = [
   { name: 'guard', tree: 'guard', home: [-4, 0, -2], points: { post_a: [-8, 0, -6], post_b: [0, 0, -7], post_c: [-3, 0, 2] }, color: 0x3b6fd6 },
-  { name: 'stroller', tree: 'stroller', home: [5, 0, 2], points: { bench: [8, 0, 6] }, color: 0x2f9e6e },
+  { name: 'stroller', tree: 'stroller', home: [5, 0, 2], points: { bench: [8, 0, 6] }, color: 0x2f9e6e, character: 'robot' },
 ]
 
 document.body.classList.toggle('editor-only', location.hash === '#editor')
@@ -50,54 +53,19 @@ player.position.set(10, 0.6, -8)
 scene.add(player)
 const playerGoal = player.position.clone()
 
-function figure(color: number): { object: THREE.Group; mixer: THREE.AnimationMixer; clips: THREE.AnimationClip[] } {
-  const material = new THREE.MeshLambertMaterial({ color })
-  const object = new THREE.Group()
-  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.3, 0.7, 4, 12), material)
-  body.name = 'body'
-  body.position.y = 0.75
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 16, 12), new THREE.MeshLambertMaterial({ color: 0xf2d0b0 }))
-  head.name = 'head'
-  head.position.y = 0.75
-  const nose = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.12), material)
-  nose.position.set(0, 0, 0.22)
-  head.add(nose)
-  body.add(head)
-  const arm = (name: string, x: number) => {
-    const pivot = new THREE.Group()
-    pivot.name = name
-    pivot.position.set(x, 0.3, 0)
-    const mesh = new THREE.Mesh(new THREE.CapsuleGeometry(0.08, 0.45, 4, 8), material)
-    mesh.position.y = -0.3
-    pivot.add(mesh)
-    body.add(pivot)
-  }
-  arm('armL', 0.4)
-  arm('armR', -0.4)
-  object.add(body)
-  const q = (x: number, z: number) => new THREE.Quaternion().setFromEuler(new THREE.Euler(x, 0, z)).toArray()
-  const swing = (name: string, period: number, angle: number, bob: number) =>
-    new THREE.AnimationClip(name, period, [
-      new THREE.QuaternionKeyframeTrack('armL.quaternion', [0, period / 2, period], [...q(angle, 0), ...q(-angle, 0), ...q(angle, 0)]),
-      new THREE.QuaternionKeyframeTrack('armR.quaternion', [0, period / 2, period], [...q(-angle, 0), ...q(angle, 0), ...q(-angle, 0)]),
-      new THREE.VectorKeyframeTrack('body.position', [0, period / 4, period / 2, (3 * period) / 4, period], [0, 0.75, 0, 0, 0.75 + bob, 0, 0, 0.75, 0, 0, 0.75 + bob, 0, 0, 0.75, 0]),
-    ])
-  const clips = [
-    new THREE.AnimationClip('idle', 2, [new THREE.VectorKeyframeTrack('body.position', [0, 1, 2], [0, 0.75, 0, 0, 0.78, 0, 0, 0.75, 0])]),
-    swing('walk', 0.8, 0.6, 0.05),
-    swing('run', 0.5, 1.1, 0.12),
-    new THREE.AnimationClip('wave', 1.2, [new THREE.QuaternionKeyframeTrack('armR.quaternion', [0, 0.3, 0.6, 0.9, 1.2], [...q(0, 0), ...q(0, -2.6), ...q(0, -2.2), ...q(0, -2.6), ...q(0, 0)])]),
-    new THREE.AnimationClip('sit', 1, [new THREE.VectorKeyframeTrack('body.position', [0, 1], [0, 0.45, 0, 0, 0.45, 0]), new THREE.QuaternionKeyframeTrack('armL.quaternion', [0, 1], [...q(-0.6, 0), ...q(-0.6, 0)]), new THREE.QuaternionKeyframeTrack('armR.quaternion', [0, 1], [...q(-0.6, 0), ...q(-0.6, 0)])]),
-    new THREE.AnimationClip('look', 2, [new THREE.QuaternionKeyframeTrack('head.quaternion', [0, 0.5, 1.5, 2], [...new THREE.Quaternion().toArray(), ...new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.9, 0)).toArray(), ...new THREE.Quaternion().setFromEuler(new THREE.Euler(0, -0.9, 0)).toArray(), ...new THREE.Quaternion().toArray()])]),
-  ]
-  return { object, mixer: new THREE.AnimationMixer(object), clips }
-}
-
-for (const npc of npcs) {
-  const { object, mixer, clips } = figure(npc.color)
+async function dress(npc: Npc): Promise<void> {
+  const id = npc.character
+  const character = id ? (await loadCharacters(ASSETS)).find((c) => c.id === id) : undefined
+  const { object, mixer, clips } = character ? await loadCharacter(character) : cubeCharacter(npc.color)
+  if (id !== npc.character) return
+  if (npc.view) scene.remove(npc.view.object)
   object.name = npc.name
   scene.add(object)
   npc.view = new NpcView(object, { mixer, clips })
+}
+
+for (const npc of npcs) {
+  dress(npc).catch(console.error)
   npc.bubble = document.createElement('div')
   npc.bubble.className = 'bubble'
   npc.bubble.hidden = true
@@ -105,7 +73,7 @@ for (const npc of npcs) {
 }
 
 function build(file: BehaviorFile): void {
-  for (const npc of npcs) npc.brain = new NpcBrain({ file, tree: npc.tree, home: npc.home, points: npc.points })
+  for (const npc of npcs) npc.brain = new NpcBrain({ file, tree: npc.tree, home: npc.home, points: npc.points, idleClip: npc.idleClip })
 }
 
 function load(): BehaviorFile {
@@ -126,7 +94,8 @@ editor.value = file
 build(file)
 
 const hex = (color: number) => `#${color.toString(16).padStart(6, '0')}`
-editor.npcs = npcs.map((n): EditorNpc => ({ id: n.name, position: n.home, color: hex(n.color), tree: n.tree, points: n.points }))
+editor.npcs = npcs.map((n): EditorNpc => ({ id: n.name, position: n.home, color: hex(n.color), tree: n.tree, points: n.points, character: n.character, idleClip: n.idleClip }))
+editor.assets = ASSETS
 editor.map = { marks: [{ x: 8, z: 6.6, label: 'bench', color: '#8b5a2b' }] }
 
 editor.addEventListener('npcs-change', (e) => {
@@ -135,6 +104,11 @@ editor.addEventListener('npcs-change', (e) => {
     if (!npc || !edited.tree) continue
     npc.tree = edited.tree
     npc.points = edited.points ?? {}
+    npc.idleClip = edited.idleClip
+    if (npc.character !== edited.character) {
+      npc.character = edited.character
+      dress(npc).catch(console.error)
+    }
   }
   build(file)
 })
@@ -145,11 +119,12 @@ editor.addEventListener('npc-change', (e) => {
   try {
     file = parseBehaviorFile(value)
     build(file)
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(value))
   } catch (error) {
     console.warn(error)
   }
 })
+
+editor.addEventListener('npc-save', (e) => localStorage.setItem(STORAGE_KEY, JSON.stringify(e.detail.value)))
 
 document.querySelector('#download')!.addEventListener('click', () => {
   const link = document.createElement('a')
@@ -205,7 +180,7 @@ renderer.setAnimationLoop(() => {
     const brain = npc.brain!
     brain.tick({ now, hour: new Date().getHours(), targets })
     const state = brain.state(now)
-    npc.view!.update(state, delta)
+    npc.view?.update(state, delta)
     const bubble = npc.bubble!
     bubble.hidden = state.say === null
     if (state.say !== null) {

@@ -13,6 +13,8 @@ export interface EditorNpc {
   color?: string
   tree?: string
   points?: Record<string, Vec3>
+  character?: string
+  idleClip?: string
 }
 
 export interface EditorMap {
@@ -40,6 +42,9 @@ export interface NpcTreeEditor extends HTMLElement {
   npcs: EditorNpc[]
   map: EditorMap | null
   debug: Record<string, DebugEntry> | null
+  assets: string
+  loader: { loadAsync(url: string): Promise<unknown> } | undefined
+  confirmLeave(): Promise<boolean>
 }
 
 export const NpcTreeEditor = defineCustomElement(BehaviorTreeEditor, { styles: [css] }) as unknown as { new (): NpcTreeEditor; prototype: NpcTreeEditor }
@@ -52,7 +57,7 @@ declare global {
   }
   interface HTMLElementEventMap {
     'npc-change': CustomEvent<ChangeDetail>
-    'npc-save': CustomEvent<{ value: BehaviorFile }>
+    'npc-save': CustomEvent<{ value: BehaviorFile; npcs: EditorNpc[] }>
     'npcs-change': CustomEvent<{ npcs: EditorNpc[] }>
     'tree-change': CustomEvent<{ key: string }>
   }

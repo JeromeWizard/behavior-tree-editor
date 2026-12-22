@@ -12,6 +12,7 @@ export const MAX_KEYS = LIMITS.keys
 export const MAX_DECORATORS = LIMITS.decorators
 export const MAX_SERVICES = LIMITS.services
 export const MAX_TEXT = LIMITS.text
+export const MAX_CLIP = LIMITS.clip
 export const MAX_NUMBER = LIMITS.number
 export const MAX_NAME = LIMITS.name
 

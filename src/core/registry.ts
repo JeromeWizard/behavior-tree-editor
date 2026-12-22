@@ -5,6 +5,7 @@ export type Field = (
   | { kind: 'choice'; options: readonly string[]; default: string }
   | { kind: 'bool'; default: boolean }
   | { kind: 'text'; maxLength: number; default: string }
+  | { kind: 'clip'; default: string }
   | { kind: 'lines'; maxLines: number; maxLength: number; default: string[] }
   | { kind: 'point'; default: string }
   | { kind: 'points'; max: number; default: string[] }

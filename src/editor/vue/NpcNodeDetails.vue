@@ -3,11 +3,11 @@ import { computed } from 'vue'
 import UiIcon from './UiIcon.vue'
 import { defaultValue, type Registry } from '../../core/registry.ts'
 import { BUILT_IN_POINTS, isComposite, type BehaviorTree, type BtNode } from '../../core/types.ts'
-import { KEY_PATTERN, MAX_NUMBER, MAX_TEXT, comparesFor, minChildrenOf, nodeSpec, specOf, type FieldSpec } from './spec.ts'
+import { KEY_PATTERN, MAX_CLIP, MAX_NUMBER, MAX_TEXT, comparesFor, minChildrenOf, nodeSpec, specOf, type FieldSpec } from './spec.ts'
 import { findNode, moveNode, parentOf, removeNode, setCompositeType, updateNode } from './treeEdit.ts'
 import type { Selection } from './useBehaviorEditor.ts'
 
-const props = defineProps<{ registry: Registry; tree: BehaviorTree; selection: Selection; subtrees: string[] }>()
+const props = defineProps<{ registry: Registry; tree: BehaviorTree; selection: Selection; subtrees: string[]; clips: string[] | null }>()
 const emit = defineEmits<{ update: [tree: BehaviorTree]; select: [selection: Selection] }>()
 
 type Params = Record<string, unknown>
@@ -212,6 +212,10 @@ const canRemove = computed(() => !!part.value || (!!node.value && node.value.id 
               @change="setField(field, ($event.target as HTMLInputElement).value)"
             />
             <span v-else-if="field.kind === 'value'" class="text-xs text-mist">Choose a key first.</span>
+            <select v-else-if="field.kind === 'clip' && clips" class="cc-input py-1.5 font-mono text-sm" :value="values[field.key]" @change="setField(field, ($event.target as HTMLSelectElement).value)">
+              <option v-if="!clips.includes(String(values[field.key]))" :value="values[field.key]">{{ values[field.key] }} (not in the character)</option>
+              <option v-for="c in clips" :key="c" :value="c">{{ c }}</option>
+            </select>
             <select v-else-if="field.kind === 'tree'" class="cc-input py-1.5 font-mono text-sm" :value="values[field.key]" @change="setField(field, ($event.target as HTMLSelectElement).value)">
               <option value="" disabled>Choose a tree</option>
               <option v-for="t in subtrees" :key="t" :value="t">{{ t }}</option>
@@ -220,9 +224,9 @@ const canRemove = computed(() => !!part.value || (!!node.value && node.value.id 
               <option v-for="o in pointOptions" :key="o" :value="o">{{ o }}</option>
             </select>
             <input
-              v-else-if="field.kind === 'text'"
+              v-else-if="field.kind === 'text' || field.kind === 'clip'"
               :value="values[field.key]"
-              :maxlength="field.maxLength"
+              :maxlength="field.kind === 'text' ? field.maxLength : MAX_CLIP"
               class="cc-input py-1.5 text-sm"
               @change="setField(field, ($event.target as HTMLInputElement).value)"
             />

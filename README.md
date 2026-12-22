@@ -12,14 +12,16 @@ The runtime simulates the NPC: it computes its position, yaw, clip and speech bu
 
 ```bash
 npm install behavior-tree-editor
-npm install three   # only for behavior-tree-editor/three
 ```
+
+npm installs `three` with it, as a peer dependency: the Three.js adapter and the 3D preview of the editor use it, the runtime does not.
 
 | Import | Contents |
 |---|---|
 | `behavior-tree-editor` | `NpcBrain`, `parseBehaviorFile`, `createRegistry`, `defineComposite`, `defineTask`, `defineCondition`, `defineService`, types |
-| `behavior-tree-editor/three` | `NpcView` |
+| `behavior-tree-editor/three` | `NpcView`, `loadCharacters`, `loadCharacter`, `cubeCharacter` |
 | `behavior-tree-editor/editor` | registers `<npc-tree-editor>`, exports `NpcTreeEditor` |
+| `behavior-tree-editor/vite` | Vite plugin: the characters folder |
 
 ## Quick start
 
@@ -72,6 +74,50 @@ renderer.setAnimationLoop(() => {
 `NpcView.update` sets the position, turns the model towards the yaw (`turnSpeed`, radians per second), crossfades to a new clip and advances the mixer. Clips are looked up by name: name them in the tree as they are named in your model (`idle`, `walk`, `run`, `wave`...). The brain plays `idle` between tasks; change it with the `idleClip` option. A missing clip logs a warning.
 
 The speech bubble is yours to draw: read `state.say` (text or `null`).
+
+## Characters: your models and their animations
+
+Add the Vite plugin:
+
+```ts
+import { defineConfig } from 'vite'
+import behaviorTreeEditor from 'behavior-tree-editor/vite'
+
+export default defineConfig({ plugins: [behaviorTreeEditor()] })
+```
+
+When Vite starts, it creates `public/behavior-tree-editor/`. Everything you put there is for the editor and your game:
+
+```
+public/behavior-tree-editor/
+  robot.glb            one file: the model with all its animations
+  guard/               one folder: a model and one file per animation
+    model.glb
+    walk.glb
+    wave.glb
+```
+
+- `.glb` and `.gltf` files work. In a folder, the model is `model.glb`; the other files only give animations and must share its skeleton.
+- The plugin reads the animation names from the files. A file with a single animation gives it the name of the file: `walk.glb` gives `walk`.
+- It writes the result to `characters.json` in that folder, again each time a file changes and at each build. Do not edit it. The editor reads it again when its window gets the focus.
+- Another folder name: `behaviorTreeEditor({ folder: 'npc' })`.
+
+In the editor, set `editor.assets = '/behavior-tree-editor/'`. In the NPCs tab, pick a character, watch it in 3D and click an animation to play it. The clip fields of the tree become lists of the clips the character has. An NPC without a character is a figure made of cubes, with the clips `idle`, `walk`, `run`, `wave`, `sit` and `look`.
+
+In the game:
+
+```ts
+import { cubeCharacter, loadCharacter, loadCharacters, NpcView } from 'behavior-tree-editor/three'
+
+const characters = await loadCharacters('/behavior-tree-editor/')
+const character = characters.find((c) => c.id === npc.character)
+const { object, mixer, clips } = character ? await loadCharacter(character) : cubeCharacter(npc.color)
+scene.add(object)
+const view = new NpcView(object, { mixer, clips })
+const brain = new NpcBrain({ file, tree: npc.tree, home: npc.position, points: npc.points, idleClip: npc.idleClip })
+```
+
+A model compressed with Draco, Meshopt or KTX2 needs a `GLTFLoader` with its decoder: pass it to `loadCharacter(character, loader)` and to `editor.loader`.
 
 ## Behavior file
 
@@ -281,8 +327,10 @@ Properties:
 | `registry` | node types; the built-in nodes by default |
 | `value` | the behavior file |
 | `tree` | the open tree key |
-| `npcs` | NPCs to assign: `id`, `position`, optional `group`, `color`, `tree` and `points` |
+| `npcs` | NPCs to assign: `id`, `position`, optional `group`, `color`, `tree`, `points`, `character` and `idleClip` (the clip between tasks) |
 | `map` | optional map for the NPCs tab: `image` drawn over `bounds` (`[minX, minZ, maxX, maxZ]`) and `marks`; a plain grid without it |
+| `assets` | URL of the characters folder; without it, the clip fields are free text |
+| `loader` | optional `GLTFLoader` for compressed models |
 | `debug` | live debug, by NPC id: `NpcDebug` plus `now`, `clip` and `say` |
 
 Events, typed in `HTMLElementEventMap` once you import `behavior-tree-editor/editor`:
@@ -290,8 +338,8 @@ Events, typed in `HTMLElementEventMap` once you import `behavior-tree-editor/edi
 | Event | Detail |
 |---|---|
 | `npc-change` | `{ value, valid, error }` after every edit |
-| `npc-save` | `{ value }` on the Save button or Ctrl+S |
-| `npcs-change` | `{ npcs }` after an assignment or a point move |
+| `npc-save` | `{ value, npcs }` on the Save button or Ctrl+S |
+| `npcs-change` | `{ npcs }` after an assignment, a point or a character change |
 | `tree-change` | `{ key }` when another tree opens |
 
 - Cards drag freely; Shift drags a card with its children. Children run left to right, in the order of their x.
@@ -302,6 +350,8 @@ Events, typed in `HTMLElementEventMap` once you import `behavior-tree-editor/edi
 - A card the validator would refuse turns red; hover its ! for the reason.
 - Live debug: pick an NPC in the Blackboard panel. Running nodes glow green, the last result of each node shows ✓ or ✗ for 2.5 s, blackboard values, target and clip are listed.
 - Keyboard shortcuts work while the focus is inside the editor.
+
+**Unsaved changes.** A click on a link of the page opens a dialog: Cancel, Quit or Save. Before leaving by code (a router, a Close button), ask the editor: `if (await editor.confirmLeave()) close()`. When the tab is closed or reloaded, browsers only allow their own message, so that one is shown.
 
 **Fonts.** The editor uses Barlow, Barlow Condensed and JetBrains Mono (OFL). Fonts cannot be declared inside a shadow root, so load them in the page (the example does, from `example/public/fonts`); system fonts are used otherwise.
 
