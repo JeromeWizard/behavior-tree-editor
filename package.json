@@ -1,6 +1,6 @@
 {
   "name": "behavior-tree-editor",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Behavior trees for video game NPCs, in the spirit of Unreal Engine: a dependency-free runtime, a Three.js adapter and a visual editor as a Web Component.",
   "license": "MIT",
   "type": "module",
@@ -25,7 +25,8 @@
   },
   "files": [
     "dist",
-    "vite"
+    "vite",
+    "llms.txt"
   ],
   "sideEffects": [
     "./dist/editor.js"

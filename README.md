@@ -16,6 +16,12 @@ npm install behavior-tree-editor
 
 npm installs `three` with it, as a peer dependency: the Three.js adapter and the 3D preview of the editor use it, the runtime does not.
 
+**With an AI coding agent** (Claude Code, Cursor...), install the package, then ask:
+
+> Read node_modules/behavior-tree-editor/llms.txt, then add NPCs with behavior trees to my game.
+
+[llms.txt](llms.txt) is a short guide written for it: install steps, complete examples, rules and common errors.
+
 | Import | Contents |
 |---|---|
 | `behavior-tree-editor` | `NpcBrain`, `parseBehaviorFile`, `createRegistry`, `defineComposite`, `defineTask`, `defineCondition`, `defineService`, types |

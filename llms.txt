@@ -1,0 +1,264 @@
+# behavior-tree-editor: guide for AI coding agents
+
+> Behavior trees for video game NPCs: a TypeScript runtime (`NpcBrain`), a Three.js adapter (`NpcView`) and a visual editor (`<npc-tree-editor>`). This file is enough to install and use the library. README.md, next to it, has the full reference; the types are in `dist/*.d.ts`.
+
+## Mental model
+
+1. A behavior file (JSON) holds named trees. `parseBehaviorFile(json)` validates it.
+2. One `NpcBrain` per NPC runs one tree. It owns the position, yaw, clip and speech of the NPC.
+3. Your loop calls `brain.tick(...)`, then reads `brain.state(now)` and draws it. Never move the NPC yourself: the brain does it.
+4. The editor changes the file. It saves nothing itself: you store what `npc-save` gives you, then build new brains.
+
+## Pick what to install
+
+| The user wants | Do |
+|---|---|
+| NPC AI in a Three.js game | steps 1, 2 and 3 |
+| NPC AI in another engine or on a Node server | steps 1 and 2, then draw or send `state()` yourself |
+| The visual editor | step 1, then step 4 |
+| Their own 3D models and animations | step 5 |
+
+## 1. Install
+
+```bash
+npm install behavior-tree-editor
+```
+
+- The package is ESM only, with types included.
+- `three` is a peer dependency. npm installs it; with another package manager, add `three` if it is missing. In TypeScript, add `@types/three` as a dev dependency.
+- The editor bundles its own Vue. Do not install Vue for it.
+
+## 2. Write a tree and run it
+
+`src/npc-behavior.json`: a guard walks between two posts and chases a player who comes near.
+
+```json
+{
+  "version": 1,
+  "trees": {
+    "guard": {
+      "name": "Guard",
+      "points": ["post_a", "post_b"],
+      "keys": [{ "key": "alerts", "type": "number", "value": 0 }],
+      "root": {
+        "id": "root",
+        "type": "selector",
+        "services": [{ "type": "perceive", "radius": 7, "keep": 2 }],
+        "children": [
+          {
+            "id": "chase",
+            "type": "sequence",
+            "decorators": [{ "type": "has_target", "abort": "both" }],
+            "children": [
+              { "id": "halt", "type": "say", "lines": ["Halt!"], "seconds": 1 },
+              { "id": "count", "type": "set_value", "key": "alerts", "op": "add", "value": 1 },
+              { "id": "follow", "type": "follow", "point": "target", "distance": 1.5 }
+            ]
+          },
+          {
+            "id": "rounds",
+            "type": "sequence",
+            "children": [
+              { "id": "patrol", "type": "patrol", "points": ["post_a", "post_b"] },
+              { "id": "rest", "type": "wait", "min": 1, "max": 3 }
+            ]
+          }
+        ]
+      }
+    }
+  }
+}
+```
+
+`src/guard.ts`:
+
+```ts
+import { NpcBrain, parseBehaviorFile } from 'behavior-tree-editor'
+import trees from './npc-behavior.json'
+
+export const file = parseBehaviorFile(trees)
+
+export const guard = new NpcBrain({
+  file,
+  tree: 'guard',
+  home: [0, 0, 0],
+  points: { post_a: [-8, 0, -6], post_b: [8, 0, -6] },
+})
+```
+
+TypeScript needs `"resolveJsonModule": true` for the JSON import.
+
+## 3. Show it with Three.js
+
+`src/game.ts`:
+
+```ts
+import * as THREE from 'three'
+import { cubeCharacter, NpcView } from 'behavior-tree-editor/three'
+import { guard } from './guard'
+
+const renderer = new THREE.WebGLRenderer({ antialias: true })
+renderer.setSize(innerWidth, innerHeight)
+document.body.append(renderer.domElement)
+const scene = new THREE.Scene()
+scene.add(new THREE.HemisphereLight(0xffffff, 0x334455, 2), new THREE.GridHelper(40, 40))
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 0.1, 200)
+camera.position.set(0, 14, 16)
+camera.lookAt(0, 0, 0)
+
+const player = new THREE.Object3D()
+player.position.set(20, 0, 20)
+
+const { object, mixer, clips } = cubeCharacter('#3b6fd6')
+scene.add(object)
+const view = new NpcView(object, { mixer, clips })
+
+let last = performance.now()
+renderer.setAnimationLoop(() => {
+  const now = performance.now()
+  const { x, y, z } = player.position
+  guard.tick({ now, hour: new Date().getHours(), targets: [{ id: 'player', x, y, z }] })
+  view.update(guard.state(now), (now - last) / 1000)
+  last = now
+  renderer.render(scene, camera)
+})
+```
+
+- `now` is in milliseconds, `delta` in seconds.
+- `cubeCharacter()` is a placeholder made of cubes. Replace it with the user's model (step 5).
+- The speech bubble is not drawn for you: read `guard.state(now).say` (a text or `null`).
+- On a server: tick every 100 ms, and send `state(now)` to the clients when `tick()` returns `true`.
+
+## 4. Add the editor
+
+`src/editor.ts`:
+
+```ts
+import 'behavior-tree-editor/editor'
+import { file } from './guard'
+
+const editor = document.createElement('npc-tree-editor')
+editor.style.height = '100vh'
+document.body.append(editor)
+
+editor.value = file
+editor.npcs = [{ id: 'guard', position: [0, 0, 0], tree: 'guard', points: { post_a: [-8, 0, -6], post_b: [8, 0, -6] } }]
+
+editor.addEventListener('npc-save', (e) => {
+  localStorage.setItem('npc-behavior', JSON.stringify(e.detail))
+})
+```
+
+- Set `value`, `npcs`, `registry`, `map`, `assets` and `debug` as JavaScript properties, not as HTML attributes.
+- `npc-save` gives `{ value, npcs }`: the file, and which NPC runs which tree with its points. Store both. `localStorage` is only an example: use the storage of the project.
+- To use an edited file, pass it through `parseBehaviorFile` and create new `NpcBrain` objects: a brain keeps the tree it was created with. `npc-change` fires after every edit, even an invalid one: skip it when `e.detail.valid` is `false`.
+- The editor needs a browser. With server rendering (Next.js, Nuxt), import it on the client only: `await import('behavior-tree-editor/editor')`.
+- In a Vue app, declare the tag: `vue({ template: { compilerOptions: { isCustomElement: (tag) => tag === 'npc-tree-editor' } } })`. In React, set the properties through a `ref`.
+- Before a router leaves the page: `if (await editor.confirmLeave()) leave()`.
+
+## 5. Use the user's models
+
+`vite.config.ts`:
+
+```ts
+import { defineConfig } from 'vite'
+import behaviorTreeEditor from 'behavior-tree-editor/vite'
+
+export default defineConfig({ plugins: [behaviorTreeEditor()] })
+```
+
+Vite then creates `public/behavior-tree-editor/`. Put there either `robot.glb` (a model with its animations), or a folder `robot/` with `model.glb` and one file per animation (`walk.glb`, `wave.glb`) on the same skeleton. The plugin writes `characters.json`: never edit it.
+
+`src/character.ts`:
+
+```ts
+import { loadCharacter, loadCharacters, NpcView } from 'behavior-tree-editor/three'
+
+export async function loadView(id: string): Promise<NpcView> {
+  const character = (await loadCharacters('/behavior-tree-editor/')).find((c) => c.id === id)
+  if (!character) throw new Error(`No character "${id}" in public/behavior-tree-editor/`)
+  const { object, mixer, clips } = await loadCharacter(character)
+  return new NpcView(object, { mixer, clips })
+}
+```
+
+- Add `view.object` to the scene. In the editor, set `editor.assets = '/behavior-tree-editor/'` to choose the character and list its clips.
+- Without Vite, load the model with `GLTFLoader` and pass `gltf.scene`, a mixer and `gltf.animations` to `NpcView`.
+- A Draco, Meshopt or KTX2 file needs a configured `GLTFLoader`: `loadCharacter(character, loader)` and `editor.loader = loader`.
+
+## Rules of the behavior file
+
+Always run `parseBehaviorFile` on a tree you wrote. It throws a `BehaviorFileError` that names the exact field.
+
+- Tree keys, node ids, points and blackboard keys match `/^[a-z0-9_]+$/`: `post_a`, not `postA` or `post-a`.
+- Each node has an `id`, unique in its tree. Parameters sit directly on the node, not in a `params` object. An unknown field is an error.
+- Children run left to right. Only composites have `children` (at least one) and `services`.
+- `home` and `target` are built-in points: do not list them in `points`. List every other point, and give its position to `NpcBrain`.
+- `target` is empty until a `perceive` service runs on a composite above. Without it, `has_target` never passes, and `follow`, `flee` and `face` on `target` fail.
+- `abort: "lower"` and `abort: "both"` are only allowed on a direct child of a `selector`. To interrupt a lower-priority branch, put the condition on the higher branch, as in the guard.
+- `weight` only exists on the children of a `random`.
+- A tree with `time_of_day` needs `hour` (0 to 23) in every `tick()`.
+- A tree called by `run_behavior` uses the points and keys of its caller: declare them in both, with the same types.
+- Parameters with a default can be left out. `key`, `value` and `tree` have none.
+
+## Built-in nodes
+
+Composites: `selector`, `sequence`, `random`, `parallel` (`finish`; exactly 2 children, the first one a task).
+
+Tasks, with their defaults:
+
+- `move_to`: `point` "home", `stop` 0, `speed` 2.5, `clip` "walk"
+- `wander`: `radius` 5, `speed` 1.5, `clip` "walk"
+- `patrol`: `points` ["home"], `speed` 2, `clip` "walk". One point per run.
+- `follow`: `point` "target", `distance` 1.5, `speed` 3.5, `clip` "run". Never succeeds: it runs until aborted.
+- `flee`: `point` "target", `distance` 8, `speed` 4, `clip` "run"
+- `wait`: `min` 1, `max` 2
+- `face`: `point` "target"
+- `play_animation`: `clip` "wave", `seconds` 2, `loop` false
+- `say`: `lines` ["Hello!"], `seconds` 2
+- `set_value`: `key`, `op` "set" or "add", `value`
+- `run_behavior`: `tree`
+
+Decorators: `has_target`, `blackboard` (`key`, `compare` "eq", `value`) and `time_of_day` (`from` 8, `to` 18) are conditions, which also take `invert` false and `abort` "none"; `chance` (`percent` 50), `cooldown` (`seconds` 5), `loop` (`count` 3, 0 = forever).
+
+Service: `perceive` (`radius` 6, `keep` 2, `interval` 0.5).
+
+Units: metres, seconds, metres per second. The y axis is up. At yaw 0 the NPC faces +z, so a model must face +z.
+
+## Add a node type
+
+```ts
+import { createRegistry, defineTask, type Registry } from 'behavior-tree-editor'
+
+export const registry: Registry = createRegistry({
+  tasks: {
+    open_door: defineTask<{ door: string; seconds: number }>({
+      label: 'Open Door',
+      fields: {
+        door: { kind: 'point', default: 'home' },
+        seconds: { kind: 'number', min: 0.5, max: 10, default: 1.5 },
+      },
+      start(npc, p) {
+        const door = npc.resolve(p.door)
+        if (!door) return 'failure'
+        npc.face(door)
+        npc.waitFor(p.seconds * 1000)
+        return 'running'
+      },
+    }),
+  },
+})
+```
+
+Pass the same `registry` to all three: `parseBehaviorFile(json, registry)`, `new NpcBrain({ ..., registry })` and `editor.registry = registry`. README.md, "Your own nodes", covers composites, conditions and services.
+
+## If something is wrong
+
+| Symptom | Cause |
+|---|---|
+| The NPC does not move | `tick()` is not called, or `now` is in seconds instead of milliseconds |
+| The NPC never sees the player | no `perceive` service, no `targets` in `tick()`, or `radius` too small |
+| The NPC slides without animation | the clip name of the tree is not in the model; the console shows a warning |
+| The NPC goes through walls | it walks in straight lines; pass `route: (from, to) => waypoints` to `NpcBrain` |
+| An edit in the editor changes nothing in the game | the brains were not created again with the new file |
+| `<npc-tree-editor>` is empty | it has no height, or `behavior-tree-editor/editor` is not imported |
